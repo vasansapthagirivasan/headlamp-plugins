@@ -157,6 +157,14 @@ function AppCard({ item }: { item: Application }) {
           <HealthBadge status={health} message={app.status?.health?.message} />
           <SyncBadge status={syncOf(app)} />
           {op?.phase === 'Running' && <Chip size="small" color="info" label="Syncing" />}
+          {app.metadata.deletionTimestamp && (
+            <Chip
+              size="small"
+              color="error"
+              icon={<Icon icon="mdi:delete-outline" />}
+              label="Deleting"
+            />
+          )}
           {(op?.phase === 'Failed' || op?.phase === 'Error') && (
             <Chip size="small" color="error" variant="outlined" label="Sync failed" />
           )}

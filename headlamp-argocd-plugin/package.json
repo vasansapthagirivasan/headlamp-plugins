@@ -1,6 +1,6 @@
 {
   "name": "headlamp-argocd-plugin",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0",
   "description": "Argo CD for Headlamp: applications, live resource tree, pods, sync, history, ApplicationSets and projects, straight from the Kubernetes API (no argocd-server needed)",
   "keywords": [
     "headlamp",

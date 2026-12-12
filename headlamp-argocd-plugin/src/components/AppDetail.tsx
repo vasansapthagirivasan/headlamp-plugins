@@ -708,6 +708,14 @@ export function AppDetail() {
             <Typography variant="body2" color="text.secondary">
               namespace {app.metadata.namespace}
             </Typography>
+            {app.metadata.deletionTimestamp && (
+              <Chip
+                size="small"
+                color="error"
+                icon={<Icon icon="mdi:delete-outline" />}
+                label="Deleting"
+              />
+            )}
           </Box>
         </Box>
         <AppActions item={item} />

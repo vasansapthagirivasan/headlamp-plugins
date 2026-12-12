@@ -237,7 +237,7 @@ export function Mono({ children }: { children: React.ReactNode }) {
 export function useApplications(namespace?: string) {
   const [items, error] = Application.useList({
     ...(namespace ? { namespace } : {}),
-    refetchInterval: 30000,
+    refetchInterval: 15000,
   });
   const apps = React.useMemo(() => (items ? items.map(i => i.jsonData) : null), [items]);
   return { items, apps, error };

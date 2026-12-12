@@ -10,33 +10,41 @@ It talks only to the **Kubernetes API** with your own Headlamp permissions. It d
 
 ## Features
 
-**Applications**
+**Applications dashboard**
 
-- Status tiles (Healthy, Progressing, Degraded, …, Synced, OutOfSync). Click a tile to filter.
-- Search by name, repository, path, namespace or label, plus a project filter.
-- Card view or table view, sorted so broken and out-of-sync apps come first.
-- Sync and Refresh right on every card.
-- **New application** form for a Git directory or a Helm chart, with a live YAML preview and a
-  one-click guestbook example.
+- Status tiles that double as filters: Healthy, Progressing, Degraded, Suspended, Missing,
+  Synced, OutOfSync, **Sync failed** and **Syncing**.
+- **Cluster overview**: one chip per destination cluster with its app count and health mix.
+- Filters for **cluster**, **destination namespace** and **project**, plus search across name,
+  repository, path, namespace and labels. All filters live in the URL, so a filtered view can be
+  bookmarked or shared.
+- Card or table view, sorted so broken and out-of-sync apps come first, with Sync and Refresh on
+  every card. Apps being deleted are marked.
+- **New application** form for a Git directory or a Helm chart, with a live YAML preview, a
+  one-click example and the option to delete the deployed resources together with the app.
 
 **Application page**
 
-- A header with health and sync status, plus counts of resources that are out of sync or not
-  healthy.
-- A summary of the source (with links to the repository and commit), destination, project,
-  owning ApplicationSet, sync policy, last sync, images and external URLs.
-- A banner for a running or failed sync that lists the resources that failed.
-- **Tree**: Application → tracked resources → ReplicaSets / Jobs → **Pods**, with each pod's
-  status, ready count and restarts. Search, _Problems only_, zoom. Click a node to see its details
-  and open it in Headlamp, where you get logs, a shell, events and YAML.
-- **Resources**: a sortable table with sync, health and prune status.
-- **History**: every deployment with links to its commit. **Redeploy** an old revision (when
-  automated sync is off).
+- Header with health, sync and counts of resources that are out of sync or not healthy.
+- Summary: source (repository and commit links), destination, project, owning ApplicationSet,
+  sync policy with retry settings, last sync, images and external URLs.
+- Banner for a running sync, or for a failed one with the failing resources and a **Retry**
+  button that repeats the last operation.
+- **Tree**: Application → tracked resources → ReplicaSets / Jobs → **Pods**, with live health
+  (computed from the objects, since Argo CD 3.x stores none per resource), ready counts and
+  restarts. Search, _Problems only_, zoom. Clicking a node shows its details, images and **recent
+  events**, with **Logs** for pods and a link to Headlamp's page for the object.
+- **Pods**: every pod of the app with container states, restarts and the reason of the last crash,
+  **CPU and memory** (when metrics-server is installed), node and age.
+- **Logs** viewer: container picker, tail size, follow, previous (crashed) container, search with
+  highlighting and only-matching lines, wrap, download.
+- **Resources**: sortable table with sync, health, prune and live status.
+- **History**: per-resource result of the last sync, every deployment with commit links, and
+  **Redeploy** of an older revision (when automated sync is off).
 - **Events** and **Manifest** (copy, or edit through Headlamp's editor).
 - Actions: **Sync** (revision, prune, dry run, apply only, force, chosen resources only),
-  **Refresh / Hard refresh**, **Auto-sync on/off** (prune, self-heal), **Terminate** a running
-  sync, and **Delete** (it warns when the resources finalizer will delete everything the app
-  deployed).
+  **Refresh / Hard refresh**, **Auto-sync** (prune, self-heal), **Terminate** a running sync,
+  **Delete** with the choice to delete the deployed resources too or keep them.
 
 **Everywhere else in Headlamp**
 
@@ -50,16 +58,27 @@ It talks only to the **Kubernetes API** with your own Headlamp permissions. It d
 - Projects with allowed repositories, destinations, resource allow and deny lists, roles, sync
   windows and the applications that use them.
 
+**Built to stay fast and safe**
+
+- Only the Kubernetes API, with the signed-in user's RBAC. Buttons for actions the user may not
+  perform are hidden; one permission check per namespace, not per application.
+- Live updates through watches, with a slow refetch as a safety net.
+- Live objects are loaded only for the namespaces of the application being viewed.
+
 ### How it compares with the Argo CD web UI
 
-|                                       | Argo CD UI           | This plugin                         |
-| ------------------------------------- | -------------------- | ----------------------------------- |
-| Needs `argocd-server` + its own login | yes                  | no, uses Kubernetes RBAC            |
-| Resource tree                         | yes                  | yes, down to pods with live status  |
-| Logs / shell / events of a pod        | logs                 | logs, shell, events, port-forward   |
-| See which app owns a Deployment       | no (from the object) | banner on every resource page       |
-| Rest of the cluster in the same UI    | no                   | yes (Headlamp)                      |
-| Live diff against Git                 | yes                  | no (needs the repo server; planned) |
+|                                         | Argo CD UI           | This plugin                                    |
+| --------------------------------------- | -------------------- | ---------------------------------------------- |
+| Needs `argocd-server` + its own login   | yes                  | no, uses Kubernetes RBAC                       |
+| Resource tree                           | yes                  | yes, down to pods with live status             |
+| Pod logs                                | yes                  | yes, with search, previous container, download |
+| Pod CPU / memory, restarts, last crash  | no                   | yes                                            |
+| Shell, port-forward, YAML of any object | no                   | yes (Headlamp)                                 |
+| See which app owns a Deployment         | no (from the object) | banner on every resource page                  |
+| Cluster / namespace / state filters     | yes                  | yes, shareable through the URL                 |
+| Retry a failed sync                     | yes                  | yes                                            |
+| Rest of the cluster in the same UI      | no                   | yes (Headlamp)                                 |
+| Live diff against Git                   | yes                  | no (needs the repo server; planned)            |
 
 The trees go down to the pods only for applications that deploy into the cluster Headlamp is
 looking at (`https://kubernetes.default.svc`). For applications that deploy to other clusters, the
@@ -85,7 +104,7 @@ initContainers:
       - sh
       - -c
       - >
-        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.1.0/headlamp-argocd-plugin-0.1.0.tar.gz
+        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.2.0/headlamp-argocd-plugin-0.2.0.tar.gz
         | tar xz -C /headlamp/plugins
     volumeMounts:
       - name: plugins-dir
@@ -119,7 +138,10 @@ Extract the tarball into the plugins directory and restart Headlamp:
 ### Permissions
 
 The user needs `get`, `list` and `watch` on `applications`, `applicationsets` and `appprojects`
-(`argoproj.io`), and on pods, replicasets and jobs for the tree. Actions need `patch` (sync,
+(`argoproj.io`); for the tree and the Pods tab also on pods, replicasets, jobs, deployments,
+statefulsets, daemonsets, services, persistentvolumeclaims and events, `get` on `pods/log` for
+logs and `list` on `pods.metrics.k8s.io` for CPU / memory. Lists the user may not read are simply
+left out. Actions need `patch` (sync,
 refresh, auto-sync), `create` (new application) and `delete` on `applications`. Buttons are
 hidden when the user lacks the permission.
 
