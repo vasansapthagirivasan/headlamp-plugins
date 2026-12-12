@@ -1,0 +1,6 @@
+# Artifact Hub repository metadata. After adding the repository on artifacthub.io, put its ID
+# (Control Panel > Repositories > ... > Repository ID) here to get the "Verified publisher" badge:
+# repositoryID: <id>
+owners:
+  - name: Sapthagirivasan Ganessane
+    email: vasan.sapthagiri2709@gmail.com

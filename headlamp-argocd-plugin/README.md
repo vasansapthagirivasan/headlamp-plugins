@@ -89,7 +89,22 @@ plugin shows what Argo CD tracks, and you can add those clusters to Headlamp to 
 The release tarball contains a `headlamp-argocd-plugin/` folder with `main.js` and
 `package.json`. Headlamp loads every folder in its plugins directory.
 
-### Headlamp in Kubernetes (Helm chart)
+### Headlamp plugin catalog (Artifact Hub)
+
+The plugin is published on [Artifact Hub](https://artifacthub.io/packages/search?kind=21&ts_query_web=argocd).
+In Headlamp desktop open **Plugin Catalog**, search for "Argo CD" and install it. In-cluster,
+list it in the Helm chart's plugin manager:
+
+```yaml
+pluginsManager:
+  enabled: true
+  configContent: |
+    plugins:
+      - name: headlamp-argocd-plugin
+        source: https://artifacthub.io/packages/headlamp/vasansapthagirivasan-headlamp-plugins/headlamp-argocd-plugin
+```
+
+### Headlamp in Kubernetes (Helm chart, without Artifact Hub)
 
 Add an init container that downloads the release into the plugins volume. With the chart's
 plugin manager enabled (`pluginsManager.enabled: true`) that volume is called `plugins-dir`
