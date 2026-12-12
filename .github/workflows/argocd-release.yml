@@ -38,4 +38,5 @@ jobs:
             headlamp-argocd-plugin/headlamp-argocd-plugin-*.tar.gz
             headlamp-argocd-plugin/checksum.txt
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          # Only versions with a suffix (argocd-v1.2.0-rc.1) are pre-releases; the tag prefix has a dash too.
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
