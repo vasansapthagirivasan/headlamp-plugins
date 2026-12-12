@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { buildTree, filterTree, isProblem, layoutTree, nodeId, podHealth, podStatus } from './tree';
+import { ApplicationJson, PodJson } from './types';
+
+const owner = (kind: string, name: string) => [{ kind, name, controller: true }];
+
+const app: ApplicationJson = {
+  metadata: { name: 'web', namespace: 'argocd' },
+  status: {
+    health: { status: 'Degraded' },
+    sync: { status: 'OutOfSync' },
+    resources: [
+      {
+        kind: 'Service',
+        name: 'web',
+        namespace: 'ns',
+        status: 'Synced',
+        health: { status: 'Healthy' },
+      },
+      {
+        group: 'apps',
+        kind: 'Deployment',
+        name: 'web',
+        namespace: 'ns',
+        status: 'OutOfSync',
+        health: { status: 'Degraded' },
+      },
+      { kind: 'ConfigMap', name: 'cfg', namespace: 'ns', status: 'Synced' },
+    ],
+  },
+};
+
+const pod = (name: string, rs: string, status: PodJson['status']): PodJson => ({
+  metadata: { name, namespace: 'ns', ownerReferences: owner('ReplicaSet', rs) },
+  status,
+});
+
+const live = {
+  replicaSets: [
+    {
+      metadata: { name: 'web-new', namespace: 'ns', ownerReferences: owner('Deployment', 'web') },
+      spec: { replicas: 2 },
+      status: { replicas: 2, readyReplicas: 1 },
+    },
+    {
+      metadata: { name: 'web-old', namespace: 'ns', ownerReferences: owner('Deployment', 'web') },
+      spec: { replicas: 0 },
+      status: { replicas: 0 },
+    },
+  ],
+  pods: [
+    pod('web-new-a', 'web-new', {
+      phase: 'Running',
+      containerStatuses: [{ ready: true, restartCount: 0 }],
+    }),
+    pod('web-new-b', 'web-new', {
+      phase: 'Running',
+      containerStatuses: [
+        { ready: false, restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } } },
+      ],
+    }),
+  ],
+  jobs: [],
+};
+
+describe('buildTree', () => {
+  it('orders tracked resources and grows Deployment → ReplicaSet → Pod', () => {
+    const tree = buildTree(app, live);
+    const root = tree.nodes.get(tree.root)!;
+    expect(root.children.map(id => tree.nodes.get(id)!.kind)).toEqual([
+      'Deployment',
+      'Service',
+      'ConfigMap',
+    ]);
+    const dep = tree.nodes.get(nodeId('Deployment', 'web', 'ns', 'apps'))!;
+    expect(dep.children).toEqual([nodeId('ReplicaSet', 'web-new', 'ns', 'apps')]);
+    const rs = tree.nodes.get(dep.children[0])!;
+    expect(rs.info).toEqual(['1/2 ready']);
+    expect(rs.children.map(id => tree.nodes.get(id)!.name)).toEqual(['web-new-a', 'web-new-b']);
+    const crashing = tree.nodes.get(nodeId('Pod', 'web-new-b', 'ns'))!;
+    expect(crashing.health).toBe('Degraded');
+    expect(crashing.healthMessage).toBe('CrashLoopBackOff');
+    expect(crashing.info).toEqual(['0/1 ready', '3 restarts']);
+    expect(crashing.depth).toBe(3);
+  });
+
+  it('stops at the tracked resources without live objects', () => {
+    const tree = buildTree(app, null);
+    expect(tree.nodes.size).toBe(4);
+  });
+
+  it('keeps problems and their ancestors', () => {
+    const tree = buildTree(app, live);
+    const visible = filterTree(tree, isProblem);
+    expect([...visible].map(id => tree.nodes.get(id)!.name).sort()).toEqual([
+      'web',
+      'web',
+      'web-new',
+      'web-new-b',
+    ]);
+  });
+});
+
+describe('layoutTree', () => {
+  it('stacks leaves and centres parents', () => {
+    const tree = buildTree(app, live);
+    const l = layoutTree(tree, null, { w: 100, h: 10, colGap: 10, rowGap: 0 });
+    const byName = (kind: string, name: string) =>
+      l.placed.find(p => p.node.kind === kind && p.node.name === name)!;
+    expect(byName('Pod', 'web-new-a').y).toBe(0);
+    expect(byName('Pod', 'web-new-b').y).toBe(10);
+    expect(byName('ReplicaSet', 'web-new').y).toBe(5);
+    expect(byName('Pod', 'web-new-a').x).toBe(330);
+    expect(l.edges).toHaveLength(l.placed.length - 1);
+    expect(l.width).toBe(430);
+    expect(l.height).toBe(40);
+  });
+});
+
+describe('pod status', () => {
+  it('reads kubectl-like statuses', () => {
+    expect(podStatus({ metadata: { name: 'p' }, status: { phase: 'Succeeded' } })).toBe(
+      'Completed'
+    );
+    expect(podHealth({ metadata: { name: 'p' }, status: { phase: 'Pending' } })).toBe(
+      'Progressing'
+    );
+    expect(podHealth({ metadata: { name: 'p' }, status: { phase: 'Failed' } })).toBe('Degraded');
+  });
+});

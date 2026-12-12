@@ -1,0 +1,458 @@
+/**
+ * Application actions. Everything goes through the Kubernetes API with the signed-in user's
+ * permissions, exactly like `argocd` does when it talks to the CRDs: a sync writes the
+ * `operation` field, a refresh sets the refresh annotation.
+ */
+import { Icon } from '@iconify/react';
+import { Router } from '@kinvolk/headlamp-plugin/lib';
+import { AuthVisible } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  FormGroup,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Switch,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useSnackbar } from 'notistack';
+import React from 'react';
+import { useHistory } from 'react-router-dom';
+import {
+  autoSyncPatch,
+  isAutoSync,
+  isOperationRunning,
+  refreshPatch,
+  sourcesOf,
+  syncPatch,
+  terminatePatch,
+} from '../model/app';
+import { ApplicationJson } from '../model/types';
+import { Application, ROUTES } from '../resources';
+import { KindChip, SyncBadge } from './common';
+
+function errorText(err: unknown): string {
+  const e = err as { message?: string } | null;
+  return e?.message || String(err);
+}
+
+function useRun() {
+  const { enqueueSnackbar } = useSnackbar();
+  return React.useCallback(
+    async (fn: () => Promise<unknown>, ok: string) => {
+      try {
+        await fn();
+        enqueueSnackbar(ok, { variant: 'success' });
+        return true;
+      } catch (err) {
+        enqueueSnackbar(errorText(err), { variant: 'error' });
+        return false;
+      }
+    },
+    [enqueueSnackbar]
+  );
+}
+
+// ----- Sync -----
+
+export function SyncDialog({
+  item,
+  onClose,
+  revision: initialRevision,
+}: {
+  item: Application;
+  onClose: () => void;
+  /** Pre-filled revision (sync to a history entry). */
+  revision?: string;
+}) {
+  const app = item.jsonData as ApplicationJson;
+  const run = useRun();
+  const resources = (app.status?.resources || []).filter(r => !r.hook);
+  const [revision, setRevision] = React.useState(initialRevision || '');
+  const [prune, setPrune] = React.useState(false);
+  const [dryRun, setDryRun] = React.useState(false);
+  const [force, setForce] = React.useState(false);
+  const [applyOnly, setApplyOnly] = React.useState(false);
+  const [selected, setSelected] = React.useState<Set<number>>(
+    () => new Set(resources.map((_, i) => i))
+  );
+  const [busy, setBusy] = React.useState(false);
+  const multiSource = sourcesOf(app.spec).length > 1;
+  const running = isOperationRunning(app);
+  const all = selected.size === resources.length;
+
+  const toggle = (i: number) =>
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+
+  const start = async () => {
+    setBusy(true);
+    const ok = await run(
+      () =>
+        item.patch(
+          syncPatch({
+            revision: revision.trim() || undefined,
+            prune,
+            dryRun,
+            force,
+            applyOnly,
+            resources: all ? undefined : resources.filter((_, i) => selected.has(i)),
+          })
+        ),
+      `Sync of ${app.metadata.name} started`
+    );
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>Sync {app.metadata.name}</DialogTitle>
+      <DialogContent>
+        {running && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            An operation is already running for this application.
+          </Alert>
+        )}
+        {!multiSource && (
+          <TextField
+            fullWidth
+            size="small"
+            label="Revision"
+            value={revision}
+            onChange={e => setRevision(e.target.value)}
+            placeholder={sourcesOf(app.spec)[0]?.targetRevision || 'HEAD'}
+            helperText="Branch, tag or commit. Empty uses the application's target revision."
+            sx={{ mt: 1, mb: 2 }}
+          />
+        )}
+        <FormGroup row sx={{ mb: 1 }}>
+          <FormControlLabel
+            control={<Checkbox checked={prune} onChange={e => setPrune(e.target.checked)} />}
+            label="Prune"
+          />
+          <FormControlLabel
+            control={<Checkbox checked={dryRun} onChange={e => setDryRun(e.target.checked)} />}
+            label="Dry run"
+          />
+          <FormControlLabel
+            control={
+              <Checkbox checked={applyOnly} onChange={e => setApplyOnly(e.target.checked)} />
+            }
+            label="Apply only (skip hooks)"
+          />
+          <FormControlLabel
+            control={<Checkbox checked={force} onChange={e => setForce(e.target.checked)} />}
+            label="Force"
+          />
+        </FormGroup>
+        {resources.length > 0 && (
+          <>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Typography variant="subtitle2">
+                Resources ({selected.size}/{resources.length})
+              </Typography>
+              <Box>
+                <Button
+                  size="small"
+                  onClick={() => setSelected(new Set(resources.map((_, i) => i)))}
+                >
+                  All
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    setSelected(
+                      new Set(
+                        resources
+                          .map((r, i) => (r.status === 'OutOfSync' ? i : -1))
+                          .filter(i => i >= 0)
+                      )
+                    )
+                  }
+                >
+                  Out of sync
+                </Button>
+                <Button size="small" onClick={() => setSelected(new Set())}>
+                  None
+                </Button>
+              </Box>
+            </Box>
+            <Box
+              sx={{
+                maxHeight: 260,
+                overflow: 'auto',
+                border: 1,
+                borderColor: 'divider',
+                borderRadius: 1,
+              }}
+            >
+              {resources.map((r, i) => (
+                <Box
+                  key={`${r.group}/${r.kind}/${r.namespace}/${r.name}`}
+                  sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1 }}
+                >
+                  <Checkbox
+                    size="small"
+                    checked={selected.has(i)}
+                    onChange={() => toggle(i)}
+                    inputProps={{ 'aria-label': `${r.kind} ${r.name}` }}
+                  />
+                  <KindChip kind={r.kind || '?'} />
+                  <Typography variant="body2" sx={{ flex: 1 }} noWrap>
+                    {r.namespace ? `${r.namespace}/` : ''}
+                    {r.name}
+                  </Typography>
+                  <SyncBadge status={r.status} iconOnly />
+                </Box>
+              ))}
+            </Box>
+          </>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          variant="contained"
+          onClick={start}
+          disabled={busy || running || selected.size === 0}
+          startIcon={busy ? <CircularProgress size={16} /> : <Icon icon="mdi:sync" />}
+        >
+          Synchronize
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ----- Auto-sync -----
+
+function AutoSyncDialog({ item, onClose }: { item: Application; onClose: () => void }) {
+  const app = item.jsonData as ApplicationJson;
+  const run = useRun();
+  const current = app.spec?.syncPolicy?.automated;
+  const [on, setOn] = React.useState(!!current);
+  const [prune, setPrune] = React.useState(!!current?.prune);
+  const [selfHeal, setSelfHeal] = React.useState(!!current?.selfHeal);
+  const [busy, setBusy] = React.useState(false);
+  const save = async () => {
+    setBusy(true);
+    const ok = await run(
+      () => item.patch(autoSyncPatch(on, { prune, selfHeal })),
+      `Sync policy of ${app.metadata.name} updated`
+    );
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>Sync policy</DialogTitle>
+      <DialogContent>
+        {owningSet(app) && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This application is generated by the ApplicationSet {owningSet(app)}, which may revert
+            this change.
+          </Alert>
+        )}
+        <FormGroup>
+          <FormControlLabel
+            control={<Switch checked={on} onChange={e => setOn(e.target.checked)} />}
+            label="Automated sync"
+          />
+          <FormControlLabel
+            disabled={!on}
+            control={<Checkbox checked={prune} onChange={e => setPrune(e.target.checked)} />}
+            label="Prune resources removed from Git"
+          />
+          <FormControlLabel
+            disabled={!on}
+            control={<Checkbox checked={selfHeal} onChange={e => setSelfHeal(e.target.checked)} />}
+            label="Self heal (revert manual changes)"
+          />
+        </FormGroup>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>
+          Save
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function owningSet(app: ApplicationJson) {
+  return (app.metadata.ownerReferences || []).find(o => o.kind === 'ApplicationSet')?.name;
+}
+
+// ----- Delete -----
+
+function DeleteDialog({ item, onClose }: { item: Application; onClose: () => void }) {
+  const app = item.jsonData as ApplicationJson;
+  const run = useRun();
+  const history = useHistory();
+  const [typed, setTyped] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const cascade = (app.metadata.finalizers || []).some(f => f.startsWith('resources-finalizer'));
+  const del = async () => {
+    setBusy(true);
+    const ok = await run(() => item.delete(), `Deletion of ${app.metadata.name} requested`);
+    setBusy(false);
+    if (ok) {
+      onClose();
+      history.push(Router.createRouteURL(ROUTES.apps));
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Delete {app.metadata.name}?</DialogTitle>
+      <DialogContent>
+        <Alert severity={cascade ? 'error' : 'warning'} sx={{ mb: 2 }}>
+          {cascade
+            ? 'The application has the resources finalizer: Argo CD will also delete every resource it deployed.'
+            : 'Only the Application object is deleted. The deployed resources stay in the cluster.'}
+        </Alert>
+        {owningSet(app) && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            The ApplicationSet {owningSet(app)} will recreate this application.
+          </Alert>
+        )}
+        <TextField
+          fullWidth
+          size="small"
+          label={`Type "${app.metadata.name}" to confirm`}
+          value={typed}
+          onChange={e => setTyped(e.target.value)}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          color="error"
+          variant="contained"
+          onClick={del}
+          disabled={busy || typed !== app.metadata.name}
+        >
+          Delete
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ----- Toolbar -----
+
+type DialogKind = 'sync' | 'policy' | 'delete' | null;
+
+export function AppActions({ item, compact }: { item: Application; compact?: boolean }) {
+  const app = item.jsonData as ApplicationJson;
+  const run = useRun();
+  const [dialog, setDialog] = React.useState<DialogKind>(null);
+  const [refreshAnchor, setRefreshAnchor] = React.useState<HTMLElement | null>(null);
+  const name = app.metadata.name;
+  const running = app.status?.operationState?.phase === 'Running';
+  const size = compact ? 'small' : 'medium';
+
+  const refresh = async (type: 'normal' | 'hard') => {
+    setRefreshAnchor(null);
+    await run(
+      () => item.patch(refreshPatch(type)),
+      `${type === 'hard' ? 'Hard refresh' : 'Refresh'} of ${name} requested`
+    );
+  };
+
+  return (
+    <AuthVisible item={item} authVerb="patch">
+      <Box
+        sx={{ display: 'inline-flex', gap: 1, flexWrap: 'wrap' }}
+        onClick={e => e.stopPropagation()}
+      >
+        <Button
+          size={size}
+          variant="contained"
+          startIcon={<Icon icon="mdi:sync" />}
+          onClick={() => setDialog('sync')}
+        >
+          Sync
+        </Button>
+        <Button
+          size={size}
+          variant="outlined"
+          startIcon={<Icon icon="mdi:refresh" />}
+          onClick={e => setRefreshAnchor(e.currentTarget)}
+        >
+          Refresh
+        </Button>
+        <Menu
+          anchorEl={refreshAnchor}
+          open={!!refreshAnchor}
+          onClose={() => setRefreshAnchor(null)}
+        >
+          <MenuItem onClick={() => refresh('normal')}>
+            <ListItemIcon>
+              <Icon icon="mdi:refresh" />
+            </ListItemIcon>
+            <ListItemText primary="Refresh" secondary="Compare with Git again" />
+          </MenuItem>
+          <MenuItem onClick={() => refresh('hard')}>
+            <ListItemIcon>
+              <Icon icon="mdi:refresh-circle" />
+            </ListItemIcon>
+            <ListItemText primary="Hard refresh" secondary="Also regenerate manifests (no cache)" />
+          </MenuItem>
+        </Menu>
+        {!compact && (
+          <>
+            <Button
+              variant="outlined"
+              startIcon={<Icon icon="mdi:cog-sync-outline" />}
+              onClick={() => setDialog('policy')}
+            >
+              Auto-sync: {isAutoSync(app) ? 'on' : 'off'}
+            </Button>
+            {running && (
+              <Button
+                variant="outlined"
+                color="warning"
+                startIcon={<Icon icon="mdi:stop-circle-outline" />}
+                onClick={() =>
+                  run(() => item.patch(terminatePatch()), `Terminating the operation of ${name}`)
+                }
+              >
+                Terminate
+              </Button>
+            )}
+            <AuthVisible item={item} authVerb="delete">
+              <Button
+                variant="outlined"
+                color="error"
+                startIcon={<Icon icon="mdi:delete-outline" />}
+                onClick={() => setDialog('delete')}
+              >
+                Delete
+              </Button>
+            </AuthVisible>
+          </>
+        )}
+      </Box>
+      {dialog === 'sync' && <SyncDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'policy' && <AutoSyncDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteDialog item={item} onClose={() => setDialog(null)} />}
+    </AuthVisible>
+  );
+}

@@ -1,0 +1,69 @@
+{
+  "name": "headlamp-argocd-plugin",
+  "version": "0.1.0",
+  "description": "Argo CD for Headlamp: applications, live resource tree, pods, sync, history, ApplicationSets and projects, straight from the Kubernetes API (no argocd-server needed)",
+  "keywords": [
+    "headlamp",
+    "headlamp-plugin",
+    "kubernetes",
+    "argocd",
+    "argo-cd",
+    "gitops"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vasansapthagirivasan/headlamp-plugins.git",
+    "directory": "headlamp-argocd-plugin"
+  },
+  "engines": {
+    "node": ">=20.11.1",
+    "npm": ">=10.0.0"
+  },
+  "headlamp": {
+    "minVersion": "0.30.0",
+    "extraDist": {
+      "LICENSE": "LICENSE",
+      "NOTICE": "NOTICE"
+    }
+  },
+  "scripts": {
+    "icons": "node scripts/build-icons.mjs",
+    "start": "npm run icons && headlamp-plugin start",
+    "build": "npm run icons && headlamp-plugin build",
+    "package": "npm run build && headlamp-plugin package",
+    "check": "npm run icons && npm run format:check && npm run tsc && npm run lint && npm test",
+    "format": "prettier --write src scripts README.md",
+    "format:check": "prettier --check src scripts README.md",
+    "tsc": "headlamp-plugin tsc",
+    "lint": "headlamp-plugin lint",
+    "lint-fix": "headlamp-plugin lint --fix",
+    "test": "headlamp-plugin test"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "@iconify-json/mdi": "^1.2.3",
+    "@iconify-json/simple-icons": "^1.2.106",
+    "@kinvolk/headlamp-plugin": "^0.14.0",
+    "@types/js-yaml": "^4.0.9"
+  },
+  "overrides": {
+    "typescript": "5.6.2",
+    "vitest": "^3.2.7",
+    "@vitest/coverage-istanbul": "^3.2.7"
+  },
+  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
+  "eslintConfig": {
+    "extends": [
+      "@headlamp-k8s",
+      "prettier",
+      "plugin:jsx-a11y/recommended"
+    ]
+  },
+  "homepage": "https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-argocd-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/vasansapthagirivasan/headlamp-plugins/issues"
+  }
+}

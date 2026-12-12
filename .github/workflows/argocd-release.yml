@@ -1,0 +1,40 @@
+# Push a tag "argocd-v<version>" (matching headlamp-argocd-plugin/package.json) to publish the plugin tarball.
+name: argocd release
+
+on:
+  push:
+    tags: ['argocd-v*']
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: headlamp-argocd-plugin
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: headlamp-argocd-plugin/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - name: Check the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "argocd-v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != argocd-v${version}"; exit 1; }
+      - run: npm run package
+      - name: Checksum
+        run: sha256sum headlamp-argocd-plugin-*.tar.gz | tee checksum.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Argo CD plugin ${{ github.ref_name }}
+          files: |
+            headlamp-argocd-plugin/headlamp-argocd-plugin-*.tar.gz
+            headlamp-argocd-plugin/checksum.txt
+          generate_release_notes: true

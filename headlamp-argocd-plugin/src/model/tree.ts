@@ -1,0 +1,300 @@
+/**
+ * Resource tree of an application: the Application, the objects Argo CD tracks
+ * (status.resources) and, when the live objects are available, what those own through
+ * ownerReferences (Deployment → ReplicaSet → Pod, CronJob → Job → Pod, StatefulSet → Pod, …).
+ * Pure: no Headlamp imports.
+ */
+import {
+  ApplicationJson,
+  HealthStatus,
+  KubeJson,
+  PodJson,
+  ReplicaSetJson,
+  SyncStatus,
+} from './types';
+
+export interface TreeNode {
+  id: string;
+  kind: string;
+  group?: string;
+  name: string;
+  namespace?: string;
+  health?: HealthStatus;
+  healthMessage?: string;
+  sync?: SyncStatus;
+  /** Short facts shown under the name ("1/1 ready", "3 restarts", …). */
+  info: string[];
+  parent?: string;
+  children: string[];
+  depth: number;
+  /** Tracked by Argo CD (status.resources) as opposed to discovered through owners. */
+  tracked: boolean;
+  requiresPruning?: boolean;
+  pod?: PodJson;
+}
+
+export interface Tree {
+  root: string;
+  nodes: Map<string, TreeNode>;
+}
+
+export interface LiveObjects {
+  pods: PodJson[];
+  replicaSets: ReplicaSetJson[];
+  jobs: KubeJson[];
+}
+
+export const nodeId = (kind: string, name: string, namespace?: string, group?: string) =>
+  `${group || ''}/${kind}/${namespace || ''}/${name}`;
+
+function owned(obj: KubeJson, kind: string, name: string): boolean {
+  return (obj.metadata.ownerReferences || []).some(o => o.kind === kind && o.name === name);
+}
+
+/** "Running", "CrashLoopBackOff", "Completed", … as kubectl shows it. */
+export function podStatus(pod: PodJson): string {
+  const cs = pod.status?.containerStatuses || [];
+  const reason = cs
+    .map(c => c.state?.waiting?.reason || c.state?.terminated?.reason)
+    .find(r => r && r !== 'Completed');
+  if (reason) return reason;
+  if (pod.metadata.deletionTimestamp) return 'Terminating';
+  if (pod.status?.phase === 'Succeeded') return 'Completed';
+  return pod.status?.reason || pod.status?.phase || 'Unknown';
+}
+
+export function podHealth(pod: PodJson): HealthStatus {
+  const s = podStatus(pod);
+  const cs = pod.status?.containerStatuses || [];
+  if (s === 'Completed') return 'Healthy';
+  if (s === 'Running') return cs.every(c => c.ready) ? 'Healthy' : 'Progressing';
+  if (['Pending', 'ContainerCreating', 'PodInitializing', 'Terminating'].includes(s))
+    return 'Progressing';
+  if (s === 'Unknown') return 'Unknown';
+  return 'Degraded';
+}
+
+export function podFacts(pod: PodJson): string[] {
+  const cs = pod.status?.containerStatuses || [];
+  const restarts = cs.reduce((n, c) => n + (c.restartCount || 0), 0);
+  const facts = [`${cs.filter(c => c.ready).length}/${cs.length} ready`];
+  if (restarts > 0) facts.push(`${restarts} restart${restarts === 1 ? '' : 's'}`);
+  return facts;
+}
+
+export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree {
+  const nodes = new Map<string, TreeNode>();
+  const rootId = nodeId('Application', app.metadata.name, app.metadata.namespace, 'argoproj.io');
+  nodes.set(rootId, {
+    id: rootId,
+    kind: 'Application',
+    group: 'argoproj.io',
+    name: app.metadata.name,
+    namespace: app.metadata.namespace,
+    health: app.status?.health?.status,
+    healthMessage: app.status?.health?.message,
+    sync: app.status?.sync?.status,
+    info: [],
+    children: [],
+    depth: 0,
+    tracked: true,
+  });
+
+  const add = (parentId: string, n: Omit<TreeNode, 'children' | 'depth' | 'parent'>) => {
+    if (nodes.has(n.id)) return nodes.get(n.id)!;
+    const parent = nodes.get(parentId)!;
+    const node: TreeNode = { ...n, parent: parentId, children: [], depth: parent.depth + 1 };
+    nodes.set(n.id, node);
+    parent.children.push(n.id);
+    return node;
+  };
+
+  const addPods = (parentId: string, ownerKind: string, ownerName: string, ns?: string) => {
+    for (const pod of (live?.pods || []).filter(
+      p => p.metadata.namespace === ns && owned(p, ownerKind, ownerName)
+    )) {
+      add(parentId, {
+        id: nodeId('Pod', pod.metadata.name, ns),
+        kind: 'Pod',
+        name: pod.metadata.name,
+        namespace: ns,
+        health: podHealth(pod),
+        healthMessage: podStatus(pod),
+        info: podFacts(pod),
+        tracked: false,
+        pod,
+      });
+    }
+  };
+
+  const tracked = [...(app.status?.resources || [])].sort(
+    (a, b) => kindRank(a.kind) - kindRank(b.kind) || (a.name || '').localeCompare(b.name || '')
+  );
+  for (const r of tracked) {
+    const { kind, name } = r;
+    if (!kind || !name) continue;
+    const id = nodeId(kind, name, r.namespace, r.group);
+    add(rootId, {
+      id,
+      kind,
+      group: r.group,
+      name,
+      namespace: r.namespace,
+      health: r.health?.status,
+      healthMessage: r.health?.message,
+      sync: r.status,
+      info: [],
+      tracked: true,
+      requiresPruning: r.requiresPruning,
+    });
+    if (!live) continue;
+    const ns = r.namespace;
+    if (kind === 'Deployment' && !r.group?.includes('.')) {
+      const sets = live.replicaSets.filter(
+        rs => rs.metadata.namespace === ns && owned(rs, 'Deployment', name)
+      );
+      for (const rs of sets) {
+        const hasPods = live.pods.some(
+          p => p.metadata.namespace === ns && owned(p, 'ReplicaSet', rs.metadata.name)
+        );
+        // Old revisions scaled to zero are noise; Argo CD hides them too.
+        if (!hasPods && !(rs.status?.replicas || rs.spec?.replicas)) continue;
+        const rsId = nodeId('ReplicaSet', rs.metadata.name, ns, 'apps');
+        const rev = rs.metadata.annotations?.['deployment.kubernetes.io/revision'];
+        add(id, {
+          id: rsId,
+          kind: 'ReplicaSet',
+          group: 'apps',
+          name: rs.metadata.name,
+          namespace: ns,
+          health:
+            (rs.status?.readyReplicas || 0) >= (rs.spec?.replicas || 0) ? 'Healthy' : 'Progressing',
+          info: [
+            ...(rev ? [`rev ${rev}`] : []),
+            `${rs.status?.readyReplicas || 0}/${rs.spec?.replicas ?? 0} ready`,
+          ],
+          tracked: false,
+        });
+        addPods(rsId, 'ReplicaSet', rs.metadata.name, ns);
+      }
+    } else if (kind === 'CronJob') {
+      for (const job of live.jobs.filter(
+        j => j.metadata.namespace === ns && owned(j, 'CronJob', name)
+      )) {
+        const jobId = nodeId('Job', job.metadata.name, ns, 'batch');
+        add(id, {
+          id: jobId,
+          kind: 'Job',
+          group: 'batch',
+          name: job.metadata.name,
+          namespace: ns,
+          info: [],
+          tracked: false,
+        });
+        addPods(jobId, 'Job', job.metadata.name, ns);
+      }
+    } else if (['StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job'].includes(kind)) {
+      addPods(id, kind, name, ns);
+    }
+  }
+  return { root: rootId, nodes };
+}
+
+/** Workloads first, then networking, config and the rest (Argo CD orders similarly). */
+const KIND_RANK = [
+  'Namespace',
+  'Deployment',
+  'StatefulSet',
+  'DaemonSet',
+  'ReplicaSet',
+  'CronJob',
+  'Job',
+  'Pod',
+  'Service',
+  'Ingress',
+  'HTTPRoute',
+  'ConfigMap',
+  'Secret',
+  'PersistentVolumeClaim',
+  'ServiceAccount',
+];
+
+function kindRank(kind?: string): number {
+  const i = KIND_RANK.indexOf(kind || '');
+  return i === -1 ? KIND_RANK.length : i;
+}
+
+/** Keeps the nodes that are unhealthy / out of sync, plus their ancestors. */
+export function filterTree(tree: Tree, keep: (n: TreeNode) => boolean): Set<string> {
+  const visible = new Set<string>([tree.root]);
+  for (const n of tree.nodes.values()) {
+    if (!keep(n)) continue;
+    let cur: TreeNode | undefined = n;
+    while (cur && !visible.has(cur.id)) {
+      visible.add(cur.id);
+      cur = cur.parent ? tree.nodes.get(cur.parent) : undefined;
+    }
+  }
+  return visible;
+}
+
+export function isProblem(n: TreeNode): boolean {
+  return (
+    (n.health !== undefined && n.health !== 'Healthy') ||
+    n.sync === 'OutOfSync' ||
+    !!n.requiresPruning
+  );
+}
+
+export interface Placed {
+  node: TreeNode;
+  x: number;
+  y: number;
+}
+
+export interface Layout {
+  placed: Placed[];
+  edges: Array<{ from: Placed; to: Placed }>;
+  width: number;
+  height: number;
+}
+
+/**
+ * Left-to-right tidy layout: one column per depth, leaves stacked top to bottom and every parent
+ * centred on its children.
+ */
+export function layoutTree(
+  tree: Tree,
+  visible: Set<string> | null,
+  size = { w: 240, h: 56, colGap: 70, rowGap: 14 }
+): Layout {
+  const pos = new Map<string, Placed>();
+  let row = 0;
+  let maxDepth = 0;
+  const place = (id: string): number => {
+    const node = tree.nodes.get(id)!;
+    maxDepth = Math.max(maxDepth, node.depth);
+    const kids = node.children.filter(c => !visible || visible.has(c));
+    let y: number;
+    if (kids.length === 0) {
+      y = row * (size.h + size.rowGap);
+      row++;
+    } else {
+      const ys = kids.map(place);
+      y = (ys[0] + ys[ys.length - 1]) / 2;
+    }
+    pos.set(id, { node, x: node.depth * (size.w + size.colGap), y });
+    return y;
+  };
+  place(tree.root);
+  const placed = [...pos.values()];
+  const edges = placed
+    .filter(p => p.node.parent && pos.has(p.node.parent))
+    .map(p => ({ from: pos.get(p.node.parent!)!, to: p }));
+  return {
+    placed,
+    edges,
+    width: (maxDepth + 1) * size.w + maxDepth * size.colGap,
+    height: Math.max(row, 1) * (size.h + size.rowGap) - size.rowGap,
+  };
+}
