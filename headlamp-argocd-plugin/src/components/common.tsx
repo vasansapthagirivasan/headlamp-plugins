@@ -230,8 +230,15 @@ export function Mono({ children }: { children: React.ReactNode }) {
 
 // ----- Data -----
 
-export function useApplications() {
-  const [items, error] = Application.useList();
+/**
+ * All Applications, live. The list watch keeps it current; the slow refetch is a safety net for
+ * setups where watch events do not arrive (some proxies drop them).
+ */
+export function useApplications(namespace?: string) {
+  const [items, error] = Application.useList({
+    ...(namespace ? { namespace } : {}),
+    refetchInterval: 30000,
+  });
   const apps = React.useMemo(() => (items ? items.map(i => i.jsonData) : null), [items]);
   return { items, apps, error };
 }
@@ -245,15 +252,29 @@ export function isNotFound(error: unknown): boolean {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const classes = () => K8s.ResourceClasses as Record<string, any>;
 
-function useNsList<J>(kind: string, namespace: string): J[] | null {
-  const [items] = classes()[kind].useList({ namespace });
-  return React.useMemo(
-    () => (items ? (items as Array<{ jsonData: J }>).map(i => i.jsonData) : null),
-    [items]
-  );
+/**
+ * Plain JSON of one kind in one namespace, tagged with its kind (list items carry none). A list
+ * the user may not read resolves to an empty list instead of loading forever.
+ */
+function useNsList<J extends KubeJson>(kind: string, namespace: string): J[] | null {
+  const cls = classes()[kind];
+  const [items, error] = cls.useList({ namespace, refetchInterval: 30000 });
+  return React.useMemo(() => {
+    if (items) return (items as Array<{ jsonData: J }>).map(i => ({ ...i.jsonData, kind }));
+    return error ? [] : null;
+  }, [items, error, kind]);
 }
 
-/** Loads the pods, ReplicaSets and Jobs of one namespace and reports them upwards. */
+/** Kinds whose live copies give tracked resources their health and status facts. */
+const TRACKED_KINDS = [
+  'Deployment',
+  'StatefulSet',
+  'DaemonSet',
+  'Service',
+  'PersistentVolumeClaim',
+];
+
+/** Loads the live objects of one namespace and reports them upwards. */
 function NamespaceLoader({
   namespace,
   onData,
@@ -264,9 +285,37 @@ function NamespaceLoader({
   const pods = useNsList<PodJson>('Pod', namespace);
   const replicaSets = useNsList<ReplicaSetJson>('ReplicaSet', namespace);
   const jobs = useNsList<KubeJson>('Job', namespace);
+  // A fixed list of kinds, so the number of hooks never changes.
+  const deployments = useNsList<KubeJson>(TRACKED_KINDS[0], namespace);
+  const statefulSets = useNsList<KubeJson>(TRACKED_KINDS[1], namespace);
+  const daemonSets = useNsList<KubeJson>(TRACKED_KINDS[2], namespace);
+  const services = useNsList<KubeJson>(TRACKED_KINDS[3], namespace);
+  const pvcs = useNsList<KubeJson>(TRACKED_KINDS[4], namespace);
   React.useEffect(() => {
-    onData(namespace, pods && replicaSets && jobs ? { pods, replicaSets, jobs } : null);
-  }, [namespace, pods, replicaSets, jobs, onData]);
+    const parts = [pods, replicaSets, jobs, deployments, statefulSets, daemonSets, services, pvcs];
+    onData(
+      namespace,
+      parts.every(Boolean)
+        ? {
+            pods: pods!,
+            replicaSets: replicaSets!,
+            jobs: jobs!,
+            objects: [...deployments!, ...statefulSets!, ...daemonSets!, ...services!, ...pvcs!],
+          }
+        : null
+    );
+  }, [
+    namespace,
+    pods,
+    replicaSets,
+    jobs,
+    deployments,
+    statefulSets,
+    daemonSets,
+    services,
+    pvcs,
+    onData,
+  ]);
   return null;
 }
 
@@ -291,9 +340,48 @@ export function useLiveObjects(namespaces: string[]): {
       pods: parts.flatMap(p => p!.pods),
       replicaSets: parts.flatMap(p => p!.replicaSets),
       jobs: parts.flatMap(p => p!.jobs),
+      objects: parts.flatMap(p => p!.objects || []),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, byNs]);
   const loaders = namespaces.map(ns => <NamespaceLoader key={ns} namespace={ns} onData={onData} />);
   return { loaders, live };
+}
+
+// ----- Permissions -----
+
+const permissionCache = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether the user may `verb` Applications in the item's namespace. One
+ * SelfSubjectAccessReview per namespace and verb, shared by every card on the page, instead of
+ * one per application.
+ */
+export function useAppPermission(item: Application | null | undefined, verb: string): boolean {
+  const [allowed, setAllowed] = React.useState(false);
+  const ns = item?.metadata.namespace || '';
+  React.useEffect(() => {
+    if (!item) return;
+    let alive = true;
+    const key = `${verb}/${ns}`;
+    if (!permissionCache.has(key)) {
+      permissionCache.set(
+        key,
+        item
+          .getAuthorization(verb)
+          .then((r: { status?: { allowed?: boolean } }) => !!r?.status?.allowed)
+          .catch(() => {
+            permissionCache.delete(key);
+            return false;
+          })
+      );
+      // Permissions can change: forget the answer after a minute.
+      setTimeout(() => permissionCache.delete(key), 60000);
+    }
+    permissionCache.get(key)!.then(v => alive && setAllowed(v));
+    return () => {
+      alive = false;
+    };
+  }, [item, verb, ns]);
+  return allowed;
 }

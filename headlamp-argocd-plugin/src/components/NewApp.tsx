@@ -64,6 +64,7 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
     prune: false,
     selfHeal: false,
     createNamespace: true,
+    cascadeDelete: true,
   });
   const [touched, setTouched] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -141,6 +142,8 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
                 label="Argo CD namespace"
                 value={form.namespace}
                 placeholder={argoNs}
+                helperText={form.namespace ? ' ' : `Default: ${argoNs}`}
+                InputLabelProps={{ shrink: true }}
                 onChange={e => set({ namespace: e.target.value })}
                 sx={{ flex: 1 }}
               />
@@ -159,6 +162,7 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
               required
               value={form.repoURL}
               placeholder={kind === 'git' ? EXAMPLE.repoURL : 'https://charts.bitnami.com/bitnami'}
+              InputLabelProps={{ shrink: true }}
               onChange={e => set({ repoURL: e.target.value })}
             />
             <Box sx={{ display: 'flex', gap: 2 }}>
@@ -168,6 +172,7 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
                   label="Path"
                   value={form.path}
                   placeholder="."
+                  InputLabelProps={{ shrink: true }}
                   onChange={e => set({ path: e.target.value })}
                   sx={{ flex: 1 }}
                 />
@@ -186,6 +191,7 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
                 label={kind === 'git' ? 'Revision' : 'Version'}
                 value={form.revision}
                 placeholder={kind === 'git' ? 'HEAD' : 'latest'}
+                InputLabelProps={{ shrink: true }}
                 onChange={e => set({ revision: e.target.value })}
                 sx={{ flex: 1 }}
               />
@@ -216,6 +222,8 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
               label="Namespace"
               value={form.destNamespace}
               placeholder={form.name || 'same as name'}
+              InputLabelProps={{ shrink: true }}
+              helperText={form.destNamespace ? ' ' : 'Empty: same as the application name'}
               onChange={e => set({ destNamespace: e.target.value })}
             />
 
@@ -257,6 +265,15 @@ export function NewAppDialog({ onClose }: { onClose: () => void }) {
                   />
                 }
                 label="Create namespace"
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={!!form.cascadeDelete}
+                    onChange={e => set({ cascadeDelete: e.target.checked })}
+                  />
+                }
+                label="Delete resources with the app"
               />
             </Box>
           </Box>

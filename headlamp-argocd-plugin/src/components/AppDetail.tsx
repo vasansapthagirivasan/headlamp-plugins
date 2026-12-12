@@ -28,8 +28,9 @@ import {
   Typography,
 } from '@mui/material';
 import yaml from 'js-yaml';
+import { useSnackbar } from 'notistack';
 import React from 'react';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Link as RouterLink, useHistory, useLocation, useParams } from 'react-router-dom';
 import {
   commitURL,
   deploysHere,
@@ -37,13 +38,15 @@ import {
   historyRevision,
   isAutoSync,
   owningAppSet,
+  retryPatch,
   shortRepo,
   shortRevision,
   sourceLabel,
   sourcesOf,
 } from '../model/app';
-import { buildTree } from '../model/tree';
-import { ApplicationJson, HistoryEntry, ResourceStatus } from '../model/types';
+import { buildTree, Tree, TreeNode } from '../model/tree';
+import { ApplicationJson, HistoryEntry, SyncResultResource } from '../model/types';
+import { age } from '../model/units';
 import { Application, ROUTES } from '../resources';
 import { AppActions, SyncDialog } from './Actions';
 import {
@@ -53,11 +56,14 @@ import {
   Mono,
   ResourceLink,
   SyncBadge,
+  useApplications,
+  useAppPermission,
   useLiveObjects,
 } from './common';
+import { PodsTab } from './Pods';
 import { ResourceTree } from './ResourceTree';
 
-const TABS = ['tree', 'resources', 'history', 'events', 'manifest'] as const;
+const TABS = ['tree', 'pods', 'resources', 'history', 'events', 'manifest'] as const;
 type TabId = (typeof TABS)[number];
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -161,6 +167,11 @@ function Summary({ app }: { app: ApplicationJson }) {
                   .join(' · ')
               : 'Manual'}
           </Typography>
+          {app.spec?.syncPolicy?.retry && (
+            <Typography variant="body2" color="text.secondary">
+              {retryText(app.spec.syncPolicy.retry)}
+            </Typography>
+          )}
           {(app.spec?.syncPolicy?.syncOptions || []).length > 0 && (
             <Typography variant="body2" color="text.secondary">
               {(app.spec?.syncPolicy?.syncOptions || []).join(', ')}
@@ -226,6 +237,14 @@ function Summary({ app }: { app: ApplicationJson }) {
   );
 }
 
+function retryText(retry: object): string {
+  const r = retry as { limit?: number; backoff?: { duration?: string; maxDuration?: string } };
+  const parts = [`retry ${r.limit === undefined ? '' : `×${r.limit}`}`.trim()];
+  if (r.backoff?.duration) parts.push(`backoff ${r.backoff.duration}`);
+  if (r.backoff?.maxDuration) parts.push(`max ${r.backoff.maxDuration}`);
+  return parts.join(' · ');
+}
+
 function appInitiator(app: ApplicationJson): string {
   const op = app.status?.operationState as
     | { operation?: { initiatedBy?: { username?: string; automated?: boolean } } }
@@ -244,18 +263,23 @@ function OperationChip({ phase }: { phase?: string }) {
   return <Chip size="small" color={color} variant="outlined" label={phase || 'Unknown'} />;
 }
 
-function OperationBanner({ app }: { app: ApplicationJson }) {
+function OperationBanner({ item }: { item: Application }) {
+  const app = item.jsonData as ApplicationJson;
+  const canPatch = useAppPermission(item, 'patch');
+  const { enqueueSnackbar } = useSnackbar();
   const op = app.status?.operationState;
   if (!op) return null;
   const failed = (op.syncResult?.resources || []).filter(
     r => r.status && !['Synced', 'Pruned', 'PruneSkipped'].includes(r.status)
   );
+  const retryCount = (op as { retryCount?: number }).retryCount;
   if (op.phase === 'Running' || op.phase === 'Terminating') {
     const total = op.syncResult?.resources?.length || 0;
     return (
       <Alert severity="info" sx={{ mb: 2 }} icon={<Icon icon="mdi:sync" />}>
         <AlertTitle>
           {op.phase === 'Terminating' ? 'Terminating sync' : 'Sync in progress'}
+          {retryCount ? ` (retry ${retryCount})` : ''}
         </AlertTitle>
         {op.message}
         {total > 0 && ` · ${total} resources processed`}
@@ -264,9 +288,37 @@ function OperationBanner({ app }: { app: ApplicationJson }) {
     );
   }
   if (op.phase === 'Failed' || op.phase === 'Error') {
+    const patch = retryPatch(app);
+    const retry = async () => {
+      try {
+        await item.patch(patch!);
+        enqueueSnackbar(`Retrying the sync of ${app.metadata.name}`, { variant: 'success' });
+      } catch (err) {
+        enqueueSnackbar((err as Error).message || String(err), { variant: 'error' });
+      }
+    };
     return (
-      <Alert severity="error" sx={{ mb: 2 }}>
-        <AlertTitle>Last sync {op.phase.toLowerCase()}</AlertTitle>
+      <Alert
+        severity="error"
+        sx={{ mb: 2 }}
+        action={
+          patch && canPatch ? (
+            <Button
+              color="inherit"
+              size="small"
+              startIcon={<Icon icon="mdi:refresh" />}
+              onClick={retry}
+            >
+              Retry
+            </Button>
+          ) : undefined
+        }
+      >
+        <AlertTitle>
+          Last sync {op.phase.toLowerCase()}
+          {op.finishedAt ? ` · ${age(op.finishedAt)} ago` : ''}
+          {retryCount ? ` after ${retryCount} retries` : ''}
+        </AlertTitle>
         {op.message}
         {failed.slice(0, 8).map(r => (
           <Box key={`${r.kind}/${r.namespace}/${r.name}`} sx={{ mt: 0.5 }}>
@@ -277,6 +329,9 @@ function OperationBanner({ app }: { app: ApplicationJson }) {
             : {r.message || r.status}
           </Box>
         ))}
+        {failed.length > 8 && (
+          <Box sx={{ mt: 0.5 }}>…and {failed.length - 8} more (see History)</Box>
+        )}
       </Alert>
     );
   }
@@ -300,60 +355,117 @@ function Conditions({ app }: { app: ApplicationJson }) {
   );
 }
 
-function ResourcesTab({ app, local }: { app: ApplicationJson; local: boolean }) {
+function ResourcesTab({ tree, local }: { tree: Tree; local: boolean }) {
+  const rows = tree.nodes.get(tree.root)!.children.map(id => tree.nodes.get(id)!);
   return (
     <SimpleTable
-      data={app.status?.resources || []}
+      data={rows}
       emptyMessage="Argo CD reports no resources for this application yet."
       columns={[
         {
           label: 'Kind',
-          getter: (r: ResourceStatus) => <KindChip kind={r.kind || '?'} />,
-          sort: (r: ResourceStatus) => r.kind,
+          getter: (r: TreeNode) => <KindChip kind={r.kind} />,
+          sort: (r: TreeNode) => r.kind,
         },
         {
           label: 'Name',
-          getter: (r: ResourceStatus) =>
-            local && r.kind && r.name ? (
-              <ResourceLink kind={r.kind} name={r.name} namespace={r.namespace} />
-            ) : (
-              r.name
-            ),
-          sort: (r: ResourceStatus) => r.name,
+          getter: (r: TreeNode) =>
+            local ? <ResourceLink kind={r.kind} name={r.name} namespace={r.namespace} /> : r.name,
+          sort: (r: TreeNode) => r.name,
         },
-        { label: 'Namespace', getter: (r: ResourceStatus) => r.namespace || '-' },
+        {
+          label: 'Namespace',
+          getter: (r: TreeNode) => r.namespace || '-',
+          sort: (r: TreeNode) => r.namespace || '',
+        },
         {
           label: 'Sync',
-          getter: (r: ResourceStatus) => (
+          getter: (r: TreeNode) => (
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-              <SyncBadge status={r.status} />
+              <SyncBadge status={r.sync} />
               {r.requiresPruning && (
                 <Chip size="small" color="error" variant="outlined" label="prune" />
               )}
             </Box>
           ),
-          sort: (r: ResourceStatus) => r.status,
+          sort: (r: TreeNode) => r.sync || '',
         },
         {
           label: 'Health',
-          getter: (r: ResourceStatus) =>
-            r.health?.status ? (
-              <HealthBadge status={r.health.status} message={r.health.message} />
-            ) : (
-              '-'
-            ),
-          sort: (r: ResourceStatus) => r.health?.status || '',
+          getter: (r: TreeNode) =>
+            r.health ? <HealthBadge status={r.health} message={r.healthMessage} /> : '-',
+          sort: (r: TreeNode) => r.health || '',
         },
         {
-          label: 'Message',
-          getter: (r: ResourceStatus) => (
+          label: 'Status',
+          getter: (r: TreeNode) => (
             <Typography variant="body2" color="text.secondary">
-              {r.health?.message || ''}
+              {[...r.info, r.healthMessage].filter(Boolean).join(' · ')}
             </Typography>
           ),
         },
       ]}
     />
+  );
+}
+
+/** Result of the last sync per resource, as the Argo CD UI's "Sync status" panel shows it. */
+function LastSyncResult({ app }: { app: ApplicationJson }) {
+  const op = app.status?.operationState;
+  const results = op?.syncResult?.resources || [];
+  if (!op || results.length === 0) return null;
+  return (
+    <SectionBox
+      title={`Last sync: ${op.phase || 'Unknown'}${
+        op.finishedAt ? ` · ${age(op.finishedAt)} ago` : ''
+      }`}
+    >
+      {op.message && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          {op.message}
+        </Typography>
+      )}
+      <SimpleTable
+        data={results}
+        columns={[
+          { label: 'Kind', getter: (r: SyncResultResource) => <KindChip kind={r.kind || '?'} /> },
+          {
+            label: 'Name',
+            getter: (r: SyncResultResource) => `${r.namespace ? `${r.namespace}/` : ''}${r.name}`,
+          },
+          {
+            label: 'Result',
+            getter: (r: SyncResultResource) => (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={
+                  r.status === 'Synced' || r.status === 'Pruned'
+                    ? 'success'
+                    : r.status === 'PruneSkipped'
+                    ? 'default'
+                    : 'error'
+                }
+                label={r.status || '-'}
+              />
+            ),
+          },
+          {
+            label: 'Phase',
+            getter: (r: SyncResultResource) =>
+              [r.syncPhase, r.hookPhase].filter(Boolean).join(' / ') || '-',
+          },
+          {
+            label: 'Message',
+            getter: (r: SyncResultResource) => (
+              <Typography variant="body2" color="text.secondary">
+                {r.message || ''}
+              </Typography>
+            ),
+          },
+        ]}
+      />
+    </SectionBox>
   );
 }
 
@@ -365,77 +477,83 @@ function HistoryTab({ item }: { item: Application }) {
   const current = app.status?.sync?.revision;
   return (
     <>
-      <SimpleTable
-        data={history}
-        emptyMessage="No syncs yet."
-        columns={[
-          { label: 'ID', getter: (h: HistoryEntry) => h.id },
-          {
-            label: 'Revision',
-            getter: (h: HistoryEntry) => {
-              const src = h.source || h.sources?.[0];
-              return (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <RevisionLink repoURL={src?.repoURL} revision={h.revision || h.revisions?.[0]} />
-                  {h.revision && h.revision === current && h === history[0] && (
-                    <Chip size="small" color="primary" variant="outlined" label="current" />
-                  )}
-                </Box>
-              );
+      <LastSyncResult app={app} />
+      <SectionBox title={`Deployments (${history.length})`}>
+        <SimpleTable
+          data={history}
+          emptyMessage="No syncs yet."
+          columns={[
+            { label: 'ID', getter: (h: HistoryEntry) => h.id },
+            {
+              label: 'Revision',
+              getter: (h: HistoryEntry) => {
+                const src = h.source || h.sources?.[0];
+                return (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <RevisionLink
+                      repoURL={src?.repoURL}
+                      revision={h.revision || h.revisions?.[0]}
+                    />
+                    {h.revision && h.revision === current && h === history[0] && (
+                      <Chip size="small" color="primary" variant="outlined" label="current" />
+                    )}
+                  </Box>
+                );
+              },
             },
-          },
-          {
-            label: 'Source',
-            getter: (h: HistoryEntry) =>
-              (h.sources || (h.source ? [h.source] : [])).map(sourceLabel).join(', ') || '-',
-          },
-          {
-            label: 'Deployed',
-            getter: (h: HistoryEntry) => (h.deployedAt ? <DateLabel date={h.deployedAt} /> : '-'),
-          },
-          {
-            label: 'Duration',
-            getter: (h: HistoryEntry) =>
-              h.deployStartedAt && h.deployedAt
-                ? `${Math.max(
-                    0,
-                    Math.round((Date.parse(h.deployedAt) - Date.parse(h.deployStartedAt)) / 1000)
-                  )}s`
-                : '-',
-          },
-          {
-            label: 'Initiated by',
-            getter: (h: HistoryEntry) =>
-              h.initiatedBy?.automated ? 'automated' : h.initiatedBy?.username || '-',
-          },
-          {
-            label: '',
-            getter: (h: HistoryEntry) => {
-              const rev = historyRevision(h);
-              const multi = (h.revisions || []).length > 1;
-              const reason = auto
-                ? 'Turn off automated sync first, or Argo CD returns to the target revision right away.'
-                : multi
-                ? 'Multi-source revisions cannot be redeployed from here.'
-                : '';
-              return (
-                <Tooltip title={reason || `Sync to ${shortRevision(rev)}`}>
-                  <span>
-                    <Button
-                      size="small"
-                      startIcon={<Icon icon="mdi:undo-variant" />}
-                      disabled={!!reason || !rev}
-                      onClick={() => setRedeploy(rev)}
-                    >
-                      Redeploy
-                    </Button>
-                  </span>
-                </Tooltip>
-              );
+            {
+              label: 'Source',
+              getter: (h: HistoryEntry) =>
+                (h.sources || (h.source ? [h.source] : [])).map(sourceLabel).join(', ') || '-',
             },
-          },
-        ]}
-      />
+            {
+              label: 'Deployed',
+              getter: (h: HistoryEntry) => (h.deployedAt ? <DateLabel date={h.deployedAt} /> : '-'),
+            },
+            {
+              label: 'Duration',
+              getter: (h: HistoryEntry) =>
+                h.deployStartedAt && h.deployedAt
+                  ? `${Math.max(
+                      0,
+                      Math.round((Date.parse(h.deployedAt) - Date.parse(h.deployStartedAt)) / 1000)
+                    )}s`
+                  : '-',
+            },
+            {
+              label: 'Initiated by',
+              getter: (h: HistoryEntry) =>
+                h.initiatedBy?.automated ? 'automated' : h.initiatedBy?.username || '-',
+            },
+            {
+              label: '',
+              getter: (h: HistoryEntry) => {
+                const rev = historyRevision(h);
+                const multi = (h.revisions || []).length > 1;
+                const reason = auto
+                  ? 'Turn off automated sync first, or Argo CD returns to the target revision right away.'
+                  : multi
+                  ? 'Multi-source revisions cannot be redeployed from here.'
+                  : '';
+                return (
+                  <Tooltip title={reason || `Sync to ${shortRevision(rev)}`}>
+                    <span>
+                      <Button
+                        size="small"
+                        startIcon={<Icon icon="mdi:undo-variant" />}
+                        disabled={!!reason || !rev}
+                        onClick={() => setRedeploy(rev)}
+                      >
+                        Redeploy
+                      </Button>
+                    </span>
+                  </Tooltip>
+                );
+              },
+            },
+          ]}
+        />
+      </SectionBox>
       {redeploy && <SyncDialog item={item} revision={redeploy} onClose={() => setRedeploy(null)} />}
     </>
   );
@@ -484,66 +602,78 @@ function ManifestTab({ item }: { item: Application }) {
   );
 }
 
-function TreeTab({ app }: { app: ApplicationJson }) {
-  const local = deploysHere(app.spec?.destination);
-  const namespaces = React.useMemo(() => {
-    if (!local) return [];
-    const set = new Set(
-      (app.status?.resources || []).map(r => r.namespace).filter((n): n is string => !!n)
-    );
-    return [...set].sort();
-  }, [app.status?.resources, local]);
-  const { loaders, live } = useLiveObjects(namespaces);
-  const tree = React.useMemo(() => buildTree(app, local ? live : null), [app, live, local]);
-  const loading = local && namespaces.length > 0 && !live;
-  return (
-    <>
-      {loaders}
-      {loading && <LinearProgress sx={{ mb: 1 }} />}
-      <ResourceTree
-        tree={tree}
-        partial={
-          local
-            ? undefined
-            : 'This application deploys to another cluster, so the tree shows the objects Argo CD tracks but not their pods. Add that cluster to Headlamp to inspect them there.'
-        }
-      />
-    </>
-  );
-}
+const REMOTE_NOTE =
+  'This application deploys to another cluster, so the tree shows the objects Argo CD tracks but not their pods. Add that cluster to Headlamp to inspect them there.';
 
 export function AppDetail() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
-  const [item, error] = Application.useGet(name, namespace);
-  const [tab, setTab] = React.useState<TabId>(() => {
-    const h = window.location.hash.replace('#', '') as TabId;
-    return TABS.includes(h) ? h : 'tree';
-  });
-  const selectTab = (t: TabId) => {
-    setTab(t);
-    window.history.replaceState(null, '', `#${t}`);
-  };
+  const location = useLocation();
+  const history = useHistory();
+  // Read through the namespace list: list watches are reliable where single-object watches are
+  // not, and every other page already shares this list.
+  const { items, error } = useApplications(namespace);
+  const item = React.useMemo(
+    () => (items || []).find(i => i.metadata.name === name) || null,
+    [items, name]
+  );
+  const app = item ? (item.jsonData as ApplicationJson) : null;
+  const tabFromHash = location.hash.replace('#', '') as TabId;
+  const tab: TabId = TABS.includes(tabFromHash) ? tabFromHash : 'tree';
+  const selectTab = (t: TabId) => history.replace({ ...location, hash: `#${t}` });
 
-  if (error) {
+  const local = deploysHere(app?.spec?.destination);
+  const nsKey = (app?.status?.resources || [])
+    .map(r => r.namespace)
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  const namespaces = React.useMemo(
+    () => (local && nsKey ? [...new Set(nsKey.split(','))] : []),
+    [local, nsKey]
+  );
+  const { loaders, live } = useLiveObjects(namespaces);
+  const tree = React.useMemo(
+    () => (app ? buildTree(app, local ? live : null) : null),
+    [app, live, local]
+  );
+
+  if (error && !items) {
     return (
       <SectionBox title={name}>
         <Alert severity={isNotFound(error) ? 'warning' : 'error'}>
           {isNotFound(error)
-            ? `Application ${namespace}/${name} was not found.`
+            ? 'Argo CD is not installed in this cluster.'
             : `Could not load the application: ${(error as { message?: string }).message || error}`}
         </Alert>
       </SectionBox>
     );
   }
-  if (!item) return <Loader title="Loading application" />;
-  const app = item.jsonData as ApplicationJson;
-  const local = deploysHere(app.spec?.destination);
-  const resources = app.status?.resources || [];
-  const outOfSync = resources.filter(r => r.status === 'OutOfSync').length;
-  const unhealthy = resources.filter(r => r.health?.status && r.health.status !== 'Healthy').length;
+  if (!items) return <Loader title="Loading application" />;
+  if (!item || !app || !tree) {
+    return (
+      <Box sx={{ p: 2 }}>
+        <Alert
+          severity="warning"
+          action={
+            <Button color="inherit" component={RouterLink} to={Router.createRouteURL(ROUTES.apps)}>
+              All applications
+            </Button>
+          }
+        >
+          Application {namespace}/{name} was not found. It may have been deleted.
+        </Alert>
+      </Box>
+    );
+  }
+  const tracked = tree.nodes.get(tree.root)!.children.map(id => tree.nodes.get(id)!);
+  const outOfSync = tracked.filter(r => r.sync === 'OutOfSync').length;
+  const unhealthy = tracked.filter(r => r.health && r.health !== 'Healthy').length;
+  const podCount = [...tree.nodes.values()].filter(n => n.kind === 'Pod').length;
+  const loading = local && namespaces.length > 0 && !live;
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 } }}>
+      {loaders}
       <MuiLink
         component={RouterLink}
         to={Router.createRouteURL(ROUTES.apps)}
@@ -551,15 +681,7 @@ export function AppDetail() {
       >
         <Icon icon="mdi:arrow-left" /> Applications
       </MuiLink>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 2,
-          mb: 2,
-        }}
-      >
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 2 }}>
         <Box sx={{ color: '#ef7b4d', display: 'flex' }}>
           <Icon icon="simple-icons:argo" width={36} />
         </Box>
@@ -574,12 +696,12 @@ export function AppDetail() {
             />
             <SyncBadge status={app.status?.sync?.status} />
             {outOfSync > 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" color="warning.main">
                 {outOfSync} out of sync
               </Typography>
             )}
             {unhealthy > 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" color="error.main">
                 {unhealthy} not healthy
               </Typography>
             )}
@@ -590,7 +712,7 @@ export function AppDetail() {
         </Box>
         <AppActions item={item} />
       </Box>
-      <OperationBanner app={app} />
+      <OperationBanner item={item} />
       <Conditions app={app} />
       <Summary app={app} />
       <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
@@ -607,8 +729,14 @@ export function AppDetail() {
             iconPosition="start"
           />
           <Tab
+            value="pods"
+            label={local ? `Pods (${podCount})` : 'Pods'}
+            icon={<Icon icon="mdi:cube-outline" />}
+            iconPosition="start"
+          />
+          <Tab
             value="resources"
-            label={`Resources (${resources.length})`}
+            label={`Resources (${tracked.length})`}
             icon={<Icon icon="mdi:format-list-bulleted" />}
             iconPosition="start"
           />
@@ -631,8 +759,17 @@ export function AppDetail() {
             iconPosition="start"
           />
         </Tabs>
-        {tab === 'tree' && <TreeTab app={app} />}
-        {tab === 'resources' && <ResourcesTab app={app} local={local} />}
+        {loading && (tab === 'tree' || tab === 'pods' || tab === 'resources') && (
+          <LinearProgress sx={{ mb: 1 }} />
+        )}
+        {tab === 'tree' && <ResourceTree tree={tree} partial={local ? undefined : REMOTE_NOTE} />}
+        {tab === 'pods' &&
+          (local ? (
+            <PodsTab tree={tree} namespaces={namespaces} />
+          ) : (
+            <Alert severity="info">{REMOTE_NOTE}</Alert>
+          ))}
+        {tab === 'resources' && <ResourcesTab tree={tree} local={local} />}
         {tab === 'history' && <HistoryTab item={item} />}
         {tab === 'events' && <ObjectEventList object={item} />}
         {tab === 'manifest' && <ManifestTab item={item} />}

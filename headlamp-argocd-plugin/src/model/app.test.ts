@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   autoSyncPatch,
   buildApplication,
+  clusterOf,
   commitURL,
   compareApps,
   countApps,
+  deletionFinalizers,
   deploysHere,
+  facet,
+  filterToQuery,
   matchesFilter,
   NewAppInput,
+  queryToFilter,
+  retryPatch,
   shortRepo,
   shortRevision,
   sourceLabel,
@@ -161,8 +167,69 @@ describe('new application', () => {
       syncOptions: ['CreateNamespace=true'],
     });
   });
+  it('adds the resources finalizer on request', () => {
+    expect(buildApplication({ ...input, cascadeDelete: true }).metadata.finalizers).toEqual([
+      'resources-finalizer.argocd.argoproj.io',
+    ]);
+    expect(buildApplication(input).metadata.finalizers).toBeUndefined();
+  });
   it('validates', () => {
     expect(validateNewApp(input)).toEqual([]);
     expect(validateNewApp({ ...input, name: 'Bad_Name', repoURL: '' })).toHaveLength(2);
+  });
+});
+
+describe('filters in the URL', () => {
+  it('round-trips through the query string', () => {
+    const f = {
+      search: 'web',
+      health: ['Degraded' as const],
+      cluster: ['in-cluster'],
+      state: ['syncFailed' as const],
+    };
+    const q = filterToQuery(f);
+    expect(q).toBe('?q=web&health=Degraded&cluster=in-cluster&state=syncFailed');
+    expect(queryToFilter(q)).toEqual(f);
+    expect(filterToQuery({})).toBe('');
+  });
+  it('filters by cluster, namespace and state', () => {
+    const failed = app('f', 'Healthy', 'Synced', {
+      spec: { destination: { name: 'prod', namespace: 'web' } },
+      status: { operationState: { phase: 'Failed' } },
+    });
+    expect(clusterOf(failed)).toBe('prod');
+    expect(clusterOf(app('x'))).toBe('in-cluster');
+    expect(
+      matchesFilter(failed, { cluster: ['prod'], namespace: ['web'], state: ['syncFailed'] })
+    ).toBe(true);
+    expect(matchesFilter(failed, { state: ['syncing'] })).toBe(false);
+    expect(facet([failed, app('a'), app('b')], clusterOf)).toEqual([
+      { value: 'in-cluster', count: 2 },
+      { value: 'prod', count: 1 },
+    ]);
+  });
+});
+
+describe('retry and delete', () => {
+  it('repeats the last sync operation', () => {
+    const a = app('a', 'Healthy', 'Synced', {
+      status: {
+        operationState: { phase: 'Failed', operation: { sync: { revision: 'abc', prune: true } } },
+      },
+    });
+    expect(retryPatch(a)).toEqual({
+      operation: { initiatedBy: { username: 'headlamp' }, sync: { revision: 'abc', prune: true } },
+    });
+    expect(retryPatch(app('b'))).toBeUndefined();
+  });
+  it('sets the resources finalizer for cascading deletes only', () => {
+    expect(deletionFinalizers(['other'], true)).toEqual([
+      'other',
+      'resources-finalizer.argocd.argoproj.io',
+    ]);
+    expect(
+      deletionFinalizers(['resources-finalizer.argocd.argoproj.io/background', 'other'], false)
+    ).toEqual(['other']);
+    expect(deletionFinalizers(undefined, true)).toEqual(['resources-finalizer.argocd.argoproj.io']);
   });
 });

@@ -125,17 +125,45 @@ export function countApps(apps: ApplicationJson[]): AppCounts {
   return { total: apps.length, health, sync };
 }
 
+/** Cluster an application deploys to, as people name it ("in-cluster", "prod", or the URL). */
+export function clusterOf(app: ApplicationJson): string {
+  const d = app.spec?.destination;
+  if (!d) return '?';
+  if (d.name) return d.name;
+  return d.server && d.server.replace(/\/$/, '') === IN_CLUSTER ? 'in-cluster' : d.server || '?';
+}
+
+/** The last sync operation failed or errored. */
+export function syncFailed(app: ApplicationJson): boolean {
+  const phase = app.status?.operationState?.phase;
+  return phase === 'Failed' || phase === 'Error';
+}
+
+export type AppState = 'syncFailed' | 'syncing';
+
 export interface AppFilter {
   search?: string;
   health?: HealthStatus[];
   sync?: SyncStatus[];
   project?: string[];
+  cluster?: string[];
+  namespace?: string[];
+  state?: AppState[];
 }
 
 export function matchesFilter(app: ApplicationJson, f: AppFilter): boolean {
   if (f.health?.length && !f.health.includes(healthOf(app))) return false;
   if (f.sync?.length && !f.sync.includes(syncOf(app))) return false;
   if (f.project?.length && !f.project.includes(app.spec?.project || 'default')) return false;
+  if (f.cluster?.length && !f.cluster.includes(clusterOf(app))) return false;
+  if (f.namespace?.length && !f.namespace.includes(app.spec?.destination?.namespace || ''))
+    return false;
+  if (f.state?.length) {
+    const states: AppState[] = [];
+    if (syncFailed(app)) states.push('syncFailed');
+    if (isOperationRunning(app)) states.push('syncing');
+    if (!f.state.some(s => states.includes(s))) return false;
+  }
   const q = f.search?.trim().toLowerCase();
   if (!q) return true;
   const haystack = [
@@ -151,6 +179,41 @@ export function matchesFilter(app: ApplicationJson, f: AppFilter): boolean {
     .join(' ')
     .toLowerCase();
   return q.split(/\s+/).every(term => haystack.includes(term));
+}
+
+const FILTER_KEYS = ['health', 'sync', 'project', 'cluster', 'namespace', 'state'] as const;
+
+/** Filter → URL query string ("?health=Degraded,Missing&q=web"), so filtered views can be shared. */
+export function filterToQuery(f: AppFilter): string {
+  const p = new URLSearchParams();
+  // Untrimmed: the search box writes here on every keystroke, spaces included.
+  if (f.search?.trim()) p.set('q', f.search);
+  for (const k of FILTER_KEYS) {
+    const v = f[k];
+    if (v?.length) p.set(k, v.join(','));
+  }
+  const q = p.toString();
+  return q ? `?${q}` : '';
+}
+
+export function queryToFilter(search: string): AppFilter {
+  const p = new URLSearchParams(search);
+  const f: AppFilter = {};
+  if (p.get('q')) f.search = p.get('q')!;
+  for (const k of FILTER_KEYS) {
+    const v = p.get(k);
+    if (v) (f as Record<string, string[]>)[k] = v.split(',').filter(Boolean);
+  }
+  return f;
+}
+
+/** Distinct values with counts, most used first, for filter menus. */
+export function facet(apps: ApplicationJson[], key: (a: ApplicationJson) => string) {
+  const counts = new Map<string, number>();
+  for (const a of apps) counts.set(key(a), (counts.get(key(a)) || 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([value, count]) => ({ value, count }));
 }
 
 /** Most urgent first: health, then out-of-sync, then name. */
@@ -239,6 +302,29 @@ export function terminatePatch() {
   return { status: { operationState: { phase: 'Terminating' as const } } };
 }
 
+/**
+ * Sync patch that repeats the last operation (same revision, prune, resources, strategy),
+ * like the Argo CD UI's "Retry". Undefined when there is no previous sync to repeat.
+ */
+export function retryPatch(app: ApplicationJson, username?: string) {
+  const last = app.status?.operationState?.operation as
+    | { sync?: Record<string, unknown> }
+    | undefined;
+  if (!last?.sync) return undefined;
+  return { operation: { initiatedBy: { username: username || 'headlamp' }, sync: last.sync } };
+}
+
+export const RESOURCES_FINALIZER = 'resources-finalizer.argocd.argoproj.io';
+
+/**
+ * Finalizers to set before deleting: with `cascade` Argo CD deletes the deployed resources
+ * first (foreground), without it only the Application object goes away.
+ */
+export function deletionFinalizers(current: string[] | undefined, cascade: boolean): string[] {
+  const others = (current || []).filter(f => !f.startsWith(RESOURCES_FINALIZER));
+  return cascade ? [...others, RESOURCES_FINALIZER] : others;
+}
+
 // ----- Creating -----
 
 export interface NewAppInput {
@@ -255,6 +341,8 @@ export interface NewAppInput {
   prune: boolean;
   selfHeal: boolean;
   createNamespace: boolean;
+  /** Add the resources finalizer, so deleting the app also deletes what it deployed. */
+  cascadeDelete?: boolean;
 }
 
 export function buildApplication(
@@ -270,7 +358,11 @@ export function buildApplication(
   return {
     apiVersion: 'argoproj.io/v1alpha1',
     kind: 'Application',
-    metadata: { name: i.name.trim(), namespace: i.namespace },
+    metadata: {
+      name: i.name.trim(),
+      namespace: i.namespace,
+      ...(i.cascadeDelete ? { finalizers: [RESOURCES_FINALIZER] } : {}),
+    },
     spec: {
       project: i.project || 'default',
       source,

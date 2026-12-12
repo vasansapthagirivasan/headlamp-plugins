@@ -4,6 +4,7 @@
  * ownerReferences (Deployment → ReplicaSet → Pod, CronJob → Job → Pod, StatefulSet → Pod, …).
  * Pure: no Headlamp imports.
  */
+import { liveHealth } from './health';
 import {
   ApplicationJson,
   HealthStatus,
@@ -31,6 +32,8 @@ export interface TreeNode {
   tracked: boolean;
   requiresPruning?: boolean;
   pod?: PodJson;
+  /** The live object behind the node, when loaded. */
+  live?: KubeJson;
 }
 
 export interface Tree {
@@ -42,6 +45,32 @@ export interface LiveObjects {
   pods: PodJson[];
   replicaSets: ReplicaSetJson[];
   jobs: KubeJson[];
+  /** Live copies of tracked objects (Deployments, Services, …) for health and links. */
+  objects?: KubeJson[];
+}
+
+/** The live object Argo CD tracks as `kind/namespace/name`, if loaded. */
+export function findLive(
+  live: LiveObjects | null | undefined,
+  kind: string,
+  name: string,
+  namespace?: string
+): KubeJson | undefined {
+  if (!live) return undefined;
+  const pool =
+    kind === 'Pod'
+      ? live.pods
+      : kind === 'ReplicaSet'
+      ? live.replicaSets
+      : kind === 'Job'
+      ? live.jobs
+      : live.objects || [];
+  return pool.find(
+    o =>
+      o.metadata.name === name &&
+      (o.metadata.namespace || '') === (namespace || '') &&
+      (!o.kind || o.kind === kind)
+  );
 }
 
 export const nodeId = (kind: string, name: string, namespace?: string, group?: string) =>
@@ -123,6 +152,7 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
         info: podFacts(pod),
         tracked: false,
         pod,
+        live: pod,
       });
     }
   };
@@ -134,18 +164,22 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
     const { kind, name } = r;
     if (!kind || !name) continue;
     const id = nodeId(kind, name, r.namespace, r.group);
+    const obj = findLive(live, kind, name, r.namespace);
+    const computed = obj ? liveHealth(kind, obj) : undefined;
     add(rootId, {
       id,
       kind,
       group: r.group,
       name,
       namespace: r.namespace,
-      health: r.health?.status,
-      healthMessage: r.health?.message,
+      // Argo CD 3.x stores no per-resource health by default: fall back to the live object.
+      health: r.health?.status || computed?.status,
+      healthMessage: r.health?.message || computed?.message,
       sync: r.status,
-      info: [],
+      info: computed?.facts || [],
       tracked: true,
       requiresPruning: r.requiresPruning,
+      live: obj,
     });
     if (!live) continue;
     const ns = r.namespace;
@@ -174,6 +208,7 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
             `${rs.status?.readyReplicas || 0}/${rs.spec?.replicas ?? 0} ready`,
           ],
           tracked: false,
+          live: rs,
         });
         addPods(rsId, 'ReplicaSet', rs.metadata.name, ns);
       }
@@ -188,8 +223,9 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
           group: 'batch',
           name: job.metadata.name,
           namespace: ns,
-          info: [],
+          ...jobHealth(job),
           tracked: false,
+          live: job,
         });
         addPods(jobId, 'Job', job.metadata.name, ns);
       }
@@ -198,6 +234,11 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
     }
   }
   return { root: rootId, nodes };
+}
+
+function jobHealth(job: KubeJson): Pick<TreeNode, 'health' | 'healthMessage' | 'info'> {
+  const h = liveHealth('Job', job);
+  return { health: h?.status, healthMessage: h?.message, info: h?.facts || [] };
 }
 
 /** Workloads first, then networking, config and the rest (Argo CD orders similarly). */

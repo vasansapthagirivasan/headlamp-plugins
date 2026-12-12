@@ -21,17 +21,23 @@ import {
   Typography,
 } from '@mui/material';
 import React from 'react';
-import { Link as RouterLink, useHistory } from 'react-router-dom';
+import { Link as RouterLink, useHistory, useLocation } from 'react-router-dom';
 import {
   AppFilter,
+  clusterOf,
   compareApps,
   countApps,
   destinationLabel,
+  facet,
+  filterToQuery,
   HEALTH_ORDER,
   healthOf,
+  isOperationRunning,
   matchesFilter,
+  queryToFilter,
   sourceLabel,
   sourcesOf,
+  syncFailed,
   syncOf,
 } from '../model/app';
 import { ApplicationJson, HealthStatus, SyncStatus } from '../model/types';
@@ -188,19 +194,133 @@ function AppCard({ item }: { item: Application }) {
   );
 }
 
+/** Single choice among the values in use, with counts; hidden when there is only one value. */
+function FacetSelect({
+  label,
+  all,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  all: string;
+  options: Array<{ value: string; count: number }>;
+  value?: string[];
+  onChange: (v: string[]) => void;
+}) {
+  if (options.length < 2 && !value?.length) return null;
+  return (
+    <TextField
+      select
+      size="small"
+      label={label}
+      value={value?.[0] ?? '__all'}
+      onChange={e => onChange(e.target.value === '__all' ? [] : [e.target.value])}
+      sx={{ minWidth: 170 }}
+    >
+      <MenuItem value="__all">{all}</MenuItem>
+      {options.map(o => (
+        <MenuItem key={o.value} value={o.value}>
+          {o.value || '(none)'}{' '}
+          <Typography component="span" color="text.secondary" sx={{ ml: 1 }}>
+            {o.count}
+          </Typography>
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+/** One chip per destination cluster with its app count and health mix; click to filter. */
+function ClusterOverview({
+  apps,
+  active,
+  onSelect,
+}: {
+  apps: ApplicationJson[];
+  active: string[];
+  onSelect: (cluster: string) => void;
+}) {
+  const groups = React.useMemo(() => {
+    const m = new Map<string, ApplicationJson[]>();
+    for (const a of apps) m.set(clusterOf(a), [...(m.get(clusterOf(a)) || []), a]);
+    return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
+  }, [apps]);
+  if (groups.length === 0) return null;
+  return (
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1.5 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>
+        CLUSTERS
+      </Typography>
+      {groups.map(([cluster, list]) => {
+        const c = countApps(list);
+        return (
+          <ButtonBase
+            key={cluster}
+            onClick={() => onSelect(cluster)}
+            aria-pressed={active.includes(cluster)}
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              px: 1.25,
+              py: 0.5,
+              borderRadius: 4,
+              border: 1,
+              borderColor: active.includes(cluster) ? 'primary.main' : 'divider',
+            }}
+          >
+            <Icon icon="mdi:server-outline" width={16} />
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+              {cluster}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {list.length}
+            </Typography>
+            {/* Health mix as a small stacked bar. */}
+            <Box
+              sx={{ display: 'flex', width: 48, height: 6, borderRadius: 3, overflow: 'hidden' }}
+            >
+              {HEALTH_ORDER.filter(h => c.health[h] > 0).map(h => (
+                <Box
+                  key={h}
+                  title={`${h}: ${c.health[h]}`}
+                  sx={{ flex: c.health[h], bgcolor: HEALTH[h].color }}
+                />
+              ))}
+            </Box>
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+}
+
 export function AppList() {
   const { items, error } = useApplications();
-  const [filter, setFilter] = React.useState<AppFilter>({});
+  const location = useLocation();
+  const history = useHistory();
+  // Filters live in the URL, so a filtered view can be bookmarked or shared.
+  const filter = React.useMemo(() => queryToFilter(location.search), [location.search]);
+  const setFilter = (next: AppFilter | ((f: AppFilter) => AppFilter)) =>
+    history.replace({
+      ...location,
+      search: filterToQuery(typeof next === 'function' ? next(filter) : next),
+    });
   const [view, setView] = React.useState<'cards' | 'table'>(readView);
   const [creating, setCreating] = React.useState(false);
 
   const all = React.useMemo(() => items || [], [items]);
   const json = React.useMemo(() => all.map(i => i.jsonData as ApplicationJson), [all]);
   const counts = React.useMemo(() => countApps(json), [json]);
-  const projects = React.useMemo(
-    () => [...new Set(json.map(a => a.spec?.project || 'default'))].sort(),
+  const projects = React.useMemo(() => facet(json, a => a.spec?.project || 'default'), [json]);
+  const clusters = React.useMemo(() => facet(json, clusterOf), [json]);
+  const namespaces = React.useMemo(
+    () => facet(json, a => a.spec?.destination?.namespace || ''),
     [json]
   );
+  const failedCount = React.useMemo(() => json.filter(syncFailed).length, [json]);
+  const syncingCount = React.useMemo(() => json.filter(isOperationRunning).length, [json]);
   const shown = React.useMemo(
     () =>
       all
@@ -235,12 +355,7 @@ export function AppList() {
   }
   if (!items) return <Loader title="Loading applications" />;
 
-  const filtered = !!(
-    filter.health?.length ||
-    filter.sync?.length ||
-    filter.project?.length ||
-    filter.search
-  );
+  const filtered = filterToQuery(filter) !== '';
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 } }}>
@@ -288,7 +403,29 @@ export function AppList() {
             onClick={() => setFilter(f => ({ ...f, sync: toggle(f.sync, s) }))}
           />
         ))}
+        <Box sx={{ width: 8 }} />
+        <Tile
+          label="Sync failed"
+          count={failedCount}
+          color="#e96d76"
+          icon="mdi:alert-circle-outline"
+          active={!!filter.state?.includes('syncFailed')}
+          onClick={() => setFilter(f => ({ ...f, state: toggle(f.state, 'syncFailed') }))}
+        />
+        <Tile
+          label="Syncing"
+          count={syncingCount}
+          color="#0dadea"
+          icon="mdi:sync"
+          active={!!filter.state?.includes('syncing')}
+          onClick={() => setFilter(f => ({ ...f, state: toggle(f.state, 'syncing') }))}
+        />
       </Box>
+      <ClusterOverview
+        apps={json}
+        active={filter.cluster || []}
+        onSelect={c => setFilter(f => ({ ...f, cluster: toggle(f.cluster, c) }))}
+      />
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, my: 2 }}>
         <TextField
@@ -305,25 +442,27 @@ export function AppList() {
             ),
           }}
         />
-        {projects.length > 1 && (
-          <TextField
-            select
-            size="small"
-            label="Project"
-            value={filter.project?.[0] || ''}
-            onChange={e =>
-              setFilter(f => ({ ...f, project: e.target.value ? [e.target.value] : [] }))
-            }
-            sx={{ minWidth: 160 }}
-          >
-            <MenuItem value="">All projects</MenuItem>
-            {projects.map(p => (
-              <MenuItem key={p} value={p}>
-                {p}
-              </MenuItem>
-            ))}
-          </TextField>
-        )}
+        <FacetSelect
+          label="Cluster"
+          all="All clusters"
+          options={clusters}
+          value={filter.cluster}
+          onChange={v => setFilter(f => ({ ...f, cluster: v }))}
+        />
+        <FacetSelect
+          label="Namespace"
+          all="All namespaces"
+          options={namespaces}
+          value={filter.namespace}
+          onChange={v => setFilter(f => ({ ...f, namespace: v }))}
+        />
+        <FacetSelect
+          label="Project"
+          all="All projects"
+          options={projects}
+          value={filter.project}
+          onChange={v => setFilter(f => ({ ...f, project: v }))}
+        />
         {filtered && (
           <Button size="small" onClick={() => setFilter({})}>
             Clear filters

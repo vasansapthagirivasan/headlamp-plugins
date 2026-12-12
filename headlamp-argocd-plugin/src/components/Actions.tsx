@@ -5,7 +5,6 @@
  */
 import { Icon } from '@iconify/react';
 import { Router } from '@kinvolk/headlamp-plugin/lib';
-import { AuthVisible } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import {
   Alert,
   Box,
@@ -22,6 +21,8 @@ import {
   ListItemText,
   Menu,
   MenuItem,
+  Radio,
+  RadioGroup,
   Switch,
   TextField,
   Typography,
@@ -31,16 +32,18 @@ import React from 'react';
 import { useHistory } from 'react-router-dom';
 import {
   autoSyncPatch,
+  deletionFinalizers,
   isAutoSync,
   isOperationRunning,
   refreshPatch,
+  RESOURCES_FINALIZER,
   sourcesOf,
   syncPatch,
   terminatePatch,
 } from '../model/app';
 import { ApplicationJson } from '../model/types';
 import { Application, ROUTES } from '../resources';
-import { KindChip, SyncBadge } from './common';
+import { KindChip, SyncBadge, useAppPermission } from './common';
 
 function errorText(err: unknown): string {
   const e = err as { message?: string } | null;
@@ -137,6 +140,7 @@ export function SyncDialog({
             value={revision}
             onChange={e => setRevision(e.target.value)}
             placeholder={sourcesOf(app.spec)[0]?.targetRevision || 'HEAD'}
+            InputLabelProps={{ shrink: true }}
             helperText="Branch, tag or commit. Empty uses the application's target revision."
             sx={{ mt: 1, mb: 2 }}
           />
@@ -308,10 +312,19 @@ function DeleteDialog({ item, onClose }: { item: Application; onClose: () => voi
   const history = useHistory();
   const [typed, setTyped] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const cascade = (app.metadata.finalizers || []).some(f => f.startsWith('resources-finalizer'));
+  const hasFinalizer = (app.metadata.finalizers || []).some(f => f.startsWith(RESOURCES_FINALIZER));
+  // Default to what the application is already set up for.
+  const [cascade, setCascade] = React.useState(hasFinalizer);
   const del = async () => {
     setBusy(true);
-    const ok = await run(() => item.delete(), `Deletion of ${app.metadata.name} requested`);
+    const ok = await run(async () => {
+      const wanted = deletionFinalizers(app.metadata.finalizers, cascade);
+      // The resources finalizer decides whether Argo CD deletes what it deployed.
+      if (JSON.stringify(wanted) !== JSON.stringify(app.metadata.finalizers || [])) {
+        await item.patch({ metadata: { finalizers: wanted } });
+      }
+      await item.delete();
+    }, `Deletion of ${app.metadata.name} requested`);
     setBusy(false);
     if (ok) {
       onClose();
@@ -322,11 +335,41 @@ function DeleteDialog({ item, onClose }: { item: Application; onClose: () => voi
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Delete {app.metadata.name}?</DialogTitle>
       <DialogContent>
-        <Alert severity={cascade ? 'error' : 'warning'} sx={{ mb: 2 }}>
-          {cascade
-            ? 'The application has the resources finalizer: Argo CD will also delete every resource it deployed.'
-            : 'Only the Application object is deleted. The deployed resources stay in the cluster.'}
-        </Alert>
+        <RadioGroup
+          value={cascade ? 'cascade' : 'orphan'}
+          onChange={e => setCascade(e.target.value === 'cascade')}
+        >
+          <FormControlLabel
+            value="cascade"
+            control={<Radio />}
+            label={
+              <Box>
+                <Typography variant="body2" fontWeight={600}>
+                  Delete the application and its resources
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Argo CD deletes every resource it deployed, then the Application (cascading).
+                </Typography>
+              </Box>
+            }
+            sx={{ mb: 1, alignItems: 'flex-start', '& .MuiRadio-root': { pt: 0.25 } }}
+          />
+          <FormControlLabel
+            value="orphan"
+            control={<Radio />}
+            label={
+              <Box>
+                <Typography variant="body2" fontWeight={600}>
+                  Delete only the application
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  The deployed resources stay in the cluster, no longer managed by Argo CD.
+                </Typography>
+              </Box>
+            }
+            sx={{ mb: 2, alignItems: 'flex-start', '& .MuiRadio-root': { pt: 0.25 } }}
+          />
+        </RadioGroup>
         {owningSet(app) && (
           <Alert severity="info" sx={{ mb: 2 }}>
             The ApplicationSet {owningSet(app)} will recreate this application.
@@ -366,6 +409,8 @@ export function AppActions({ item, compact }: { item: Application; compact?: boo
   const [refreshAnchor, setRefreshAnchor] = React.useState<HTMLElement | null>(null);
   const name = app.metadata.name;
   const running = app.status?.operationState?.phase === 'Running';
+  const canPatch = useAppPermission(item, 'patch');
+  const canDelete = useAppPermission(item, 'delete');
   const size = compact ? 'small' : 'medium';
 
   const refresh = async (type: 'normal' | 'hard') => {
@@ -377,55 +422,64 @@ export function AppActions({ item, compact }: { item: Application; compact?: boo
   };
 
   return (
-    <AuthVisible item={item} authVerb="patch">
+    <>
       <Box
         sx={{ display: 'inline-flex', gap: 1, flexWrap: 'wrap' }}
         onClick={e => e.stopPropagation()}
       >
-        <Button
-          size={size}
-          variant="contained"
-          startIcon={<Icon icon="mdi:sync" />}
-          onClick={() => setDialog('sync')}
-        >
-          Sync
-        </Button>
-        <Button
-          size={size}
-          variant="outlined"
-          startIcon={<Icon icon="mdi:refresh" />}
-          onClick={e => setRefreshAnchor(e.currentTarget)}
-        >
-          Refresh
-        </Button>
-        <Menu
-          anchorEl={refreshAnchor}
-          open={!!refreshAnchor}
-          onClose={() => setRefreshAnchor(null)}
-        >
-          <MenuItem onClick={() => refresh('normal')}>
-            <ListItemIcon>
-              <Icon icon="mdi:refresh" />
-            </ListItemIcon>
-            <ListItemText primary="Refresh" secondary="Compare with Git again" />
-          </MenuItem>
-          <MenuItem onClick={() => refresh('hard')}>
-            <ListItemIcon>
-              <Icon icon="mdi:refresh-circle" />
-            </ListItemIcon>
-            <ListItemText primary="Hard refresh" secondary="Also regenerate manifests (no cache)" />
-          </MenuItem>
-        </Menu>
-        {!compact && (
+        {canPatch && (
           <>
             <Button
-              variant="outlined"
-              startIcon={<Icon icon="mdi:cog-sync-outline" />}
-              onClick={() => setDialog('policy')}
+              size={size}
+              variant="contained"
+              startIcon={<Icon icon="mdi:sync" />}
+              onClick={() => setDialog('sync')}
             >
-              Auto-sync: {isAutoSync(app) ? 'on' : 'off'}
+              Sync
             </Button>
-            {running && (
+            <Button
+              size={size}
+              variant="outlined"
+              startIcon={<Icon icon="mdi:refresh" />}
+              onClick={e => setRefreshAnchor(e.currentTarget)}
+            >
+              Refresh
+            </Button>
+            <Menu
+              anchorEl={refreshAnchor}
+              open={!!refreshAnchor}
+              onClose={() => setRefreshAnchor(null)}
+            >
+              <MenuItem onClick={() => refresh('normal')}>
+                <ListItemIcon>
+                  <Icon icon="mdi:refresh" />
+                </ListItemIcon>
+                <ListItemText primary="Refresh" secondary="Compare with Git again" />
+              </MenuItem>
+              <MenuItem onClick={() => refresh('hard')}>
+                <ListItemIcon>
+                  <Icon icon="mdi:refresh-circle" />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Hard refresh"
+                  secondary="Also regenerate manifests (no cache)"
+                />
+              </MenuItem>
+            </Menu>
+          </>
+        )}
+        {!compact && (
+          <>
+            {canPatch && (
+              <Button
+                variant="outlined"
+                startIcon={<Icon icon="mdi:cog-sync-outline" />}
+                onClick={() => setDialog('policy')}
+              >
+                Auto-sync: {isAutoSync(app) ? 'on' : 'off'}
+              </Button>
+            )}
+            {running && canPatch && (
               <Button
                 variant="outlined"
                 color="warning"
@@ -437,7 +491,7 @@ export function AppActions({ item, compact }: { item: Application; compact?: boo
                 Terminate
               </Button>
             )}
-            <AuthVisible item={item} authVerb="delete">
+            {canDelete && (
               <Button
                 variant="outlined"
                 color="error"
@@ -446,13 +500,13 @@ export function AppActions({ item, compact }: { item: Application; compact?: boo
               >
                 Delete
               </Button>
-            </AuthVisible>
+            )}
           </>
         )}
       </Box>
       {dialog === 'sync' && <SyncDialog item={item} onClose={() => setDialog(null)} />}
       {dialog === 'policy' && <AutoSyncDialog item={item} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteDialog item={item} onClose={() => setDialog(null)} />}
-    </AuthVisible>
+    </>
   );
 }

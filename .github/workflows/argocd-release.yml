@@ -38,3 +38,4 @@ jobs:
             headlamp-argocd-plugin/headlamp-argocd-plugin-*.tar.gz
             headlamp-argocd-plugin/checksum.txt
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

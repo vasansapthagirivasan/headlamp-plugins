@@ -5,6 +5,7 @@
  * events, YAML, …).
  */
 import { Icon } from '@iconify/react';
+import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 import {
   Alert,
   Box,
@@ -21,8 +22,11 @@ import {
 } from '@mui/material';
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
+import { imagesOf } from '../model/health';
 import { filterTree, isProblem, layoutTree, Tree, TreeNode } from '../model/tree';
+import { age } from '../model/units';
 import { HEALTH, HealthBadge, kindIcon, kindShort, resourceURL, SyncBadge } from './common';
+import { LogsDialog } from './Logs';
 
 const SIZE = { w: 240, h: 56, colGap: 70, rowGap: 14 };
 
@@ -120,6 +124,8 @@ function NodeCard({
 function NodePanel({ node, onClose }: { node: TreeNode; onClose: () => void }) {
   const url = resourceURL(node.kind, node.name, node.namespace);
   const pod = node.pod;
+  const [logs, setLogs] = React.useState(false);
+  const images = node.live && node.kind !== 'Pod' ? imagesOf(node.live) : [];
   return (
     <Box
       sx={{
@@ -210,24 +216,123 @@ function NodePanel({ node, onClose }: { node: TreeNode; onClose: () => void }) {
             </Typography>
           </React.Fragment>
         ))}
+        {images.length > 0 && (
+          <>
+            <Typography variant="body2" color="text.secondary">
+              Images
+            </Typography>
+            <Box>
+              {images.map(i => (
+                <Typography
+                  key={i}
+                  variant="body2"
+                  sx={{ wordBreak: 'break-all', fontFamily: 'monospace' }}
+                >
+                  {i}
+                </Typography>
+              ))}
+            </Box>
+          </>
+        )}
       </Box>
       {node.requiresPruning && (
         <Alert severity="warning" sx={{ mt: 1.5 }}>
           No longer in Git. A sync with prune deletes it.
         </Alert>
       )}
-      {url && (
-        <Button
-          component={RouterLink}
-          to={url}
-          fullWidth
-          variant="contained"
-          sx={{ mt: 2 }}
-          startIcon={<Icon icon={node.kind === 'Pod' ? 'mdi:console' : 'mdi:open-in-new'} />}
-        >
-          {node.kind === 'Pod' ? 'Open pod (logs, shell, events)' : `Open ${node.kind}`}
-        </Button>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 2 }}>
+        {pod && (
+          <Button
+            fullWidth
+            variant="contained"
+            startIcon={<Icon icon="mdi:text-box-outline" />}
+            onClick={() => setLogs(true)}
+          >
+            Logs
+          </Button>
+        )}
+        {url && (
+          <Button
+            component={RouterLink}
+            to={url}
+            fullWidth
+            variant={pod ? 'outlined' : 'contained'}
+            startIcon={<Icon icon={node.kind === 'Pod' ? 'mdi:console' : 'mdi:open-in-new'} />}
+          >
+            {node.kind === 'Pod' ? 'Open pod (shell, YAML, …)' : `Open ${node.kind}`}
+          </Button>
+        )}
+      </Box>
+      {node.namespace && node.kind !== 'Application' && (
+        <NodeEvents kind={node.kind} name={node.name} namespace={node.namespace} />
       )}
+      {logs && pod && <LogsDialog pod={pod} onClose={() => setLogs(false)} />}
+    </Box>
+  );
+}
+
+interface EventJson {
+  type?: string;
+  reason?: string;
+  message?: string;
+  count?: number;
+  lastTimestamp?: string;
+  eventTime?: string;
+  metadata: { uid?: string; creationTimestamp?: string };
+}
+
+/** Recent events of one object, newest first (polled while the panel is open). */
+function NodeEvents({ kind, name, namespace }: { kind: string; name: string; namespace: string }) {
+  const [events, setEvents] = React.useState<EventJson[] | null>(null);
+  React.useEffect(() => {
+    let alive = true;
+    const selector = encodeURIComponent(`involvedObject.name=${name},involvedObject.kind=${kind}`);
+    const load = () =>
+      ApiProxy.request(
+        `/api/v1/namespaces/${encodeURIComponent(namespace)}/events?fieldSelector=${selector}`
+      )
+        .then((r: { items?: EventJson[] }) => alive && setEvents(r.items || []))
+        .catch(() => alive && setEvents([]));
+    setEvents(null);
+    load();
+    const t = setInterval(load, 15000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [kind, name, namespace]);
+  const when = (e: EventJson) => e.lastTimestamp || e.eventTime || e.metadata.creationTimestamp;
+  const sorted = [...(events || [])].sort((a, b) => (when(b) || '').localeCompare(when(a) || ''));
+  return (
+    <Box sx={{ mt: 2 }}>
+      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+        Events
+      </Typography>
+      {events === null && <Typography variant="body2">Loading…</Typography>}
+      {events && sorted.length === 0 && (
+        <Typography variant="body2" color="text.secondary">
+          No recent events.
+        </Typography>
+      )}
+      <Box sx={{ maxHeight: 260, overflow: 'auto' }}>
+        {sorted.slice(0, 20).map((e, i) => (
+          <Box key={e.metadata.uid || i} sx={{ mb: 1 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                color: e.type === 'Warning' ? 'warning.main' : 'text.secondary',
+                fontWeight: 600,
+              }}
+            >
+              {e.reason}
+              {e.count && e.count > 1 ? ` ×${e.count}` : ''} · {age(when(e))} ago
+            </Typography>
+            <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
+              {e.message}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }
