@@ -1,9 +1,9 @@
 # Artifact Hub metadata of the Argo CD plugin. The release workflow updates version, createdAt,
 # archive-url and archive-checksum when a tag named argocd-v<version> is pushed.
-version: 0.2.0
+version: 0.3.0
 name: headlamp-argocd-plugin
 displayName: Argo CD
-createdAt: "2026-12-12T19:57:55Z"
+createdAt: "2026-12-14T15:11:37Z"
 description: 'Argo CD for Headlamp: application dashboard, live resource tree down to pods, multi-cluster, pod logs and usage, sync / rollback / restart, field-change history, Argo CD column and map source, ApplicationSets and projects — straight from the Kubernetes API, no argocd-server needed'
 license: Apache-2.0
 category: integration-delivery
@@ -41,7 +41,7 @@ install: |
           source: https://artifacthub.io/packages/headlamp/vasansapthagirivasan-headlamp-plugins/headlamp-argocd-plugin
   ```
 annotations:
-  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.2.0/headlamp-argocd-plugin-0.2.0.tar.gz
-  headlamp/plugin/archive-checksum: sha256:b0a92c3849f0bb50ef3ce00353a51b822f85bd012fca2d09537a1970f3c77e9e
+  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.3.0/headlamp-argocd-plugin-0.3.0.tar.gz
+  headlamp/plugin/archive-checksum: sha256:8117c0358844fcdec45137903023e3503259f791980995ffb24d8723ab17a398
   headlamp/plugin/version-compat: '>=0.45.0'
   headlamp/plugin/distro-compat: in-cluster,web,desktop
