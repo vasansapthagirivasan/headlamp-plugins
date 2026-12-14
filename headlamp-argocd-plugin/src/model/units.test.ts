@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { age, cpuMillis, formatCpu, formatMem, memBytes } from './units';
+import { age, cpuMillis, formatCpu, formatMem, memBytes, podResources, sizingHint } from './units';
 
 describe('units', () => {
   it('parses CPU', () => {
@@ -22,5 +22,31 @@ describe('units', () => {
     expect(formatMem(3 * 2 ** 30)).toBe('3.0Gi');
     expect(age('2026-01-01T00:00:00Z', Date.parse('2026-01-01T02:30:00Z'))).toBe('2h');
     expect(age(undefined)).toBe('-');
+    expect(age('not a date')).toBe('-');
+  });
+});
+
+describe('requests', () => {
+  it('sums container requests and limits', () => {
+    const pod = {
+      spec: {
+        containers: [
+          { resources: { requests: { cpu: '250m', memory: '64Mi' }, limits: { cpu: '1' } } },
+          { resources: { requests: { cpu: '0.5' } } },
+        ],
+      },
+    };
+    expect(podResources([pod, pod])).toEqual({
+      cpu: 1500,
+      mem: 2 * 64 * 1024 * 1024,
+      cpuLimit: 2000,
+      memLimit: 0,
+    });
+  });
+  it('hints at sizing', () => {
+    expect(sizingHint(50, 1000)).toBe('request may be oversized');
+    expect(sizingHint(1200, 1000)).toBe('above request');
+    expect(sizingHint(500, 1000)).toBeUndefined();
+    expect(sizingHint(10, 0)).toBe('no request set');
   });
 });

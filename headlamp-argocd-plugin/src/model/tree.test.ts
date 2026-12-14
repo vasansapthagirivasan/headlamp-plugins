@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { buildTree, filterTree, isProblem, layoutTree, nodeId, podHealth, podStatus } from './tree';
+import {
+  buildTree,
+  filterTree,
+  isProblem,
+  layoutTree,
+  nodeId,
+  podFacts,
+  podHealth,
+  podStatus,
+  recentCrash,
+} from './tree';
 import { ApplicationJson, PodJson } from './types';
 
 const owner = (kind: string, name: string) => [{ kind, name, controller: true }];
@@ -84,6 +94,17 @@ describe('buildTree', () => {
     expect(crashing.depth).toBe(3);
   });
 
+  it('counts the containers of a pod that is not scheduled yet', () => {
+    const pending = {
+      kind: 'Pod',
+      metadata: { name: 'p', namespace: 'ns' },
+      spec: { containers: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
+      status: { phase: 'Pending' },
+    } as PodJson;
+    expect(podFacts(pending)).toEqual(['0/3 ready']);
+    expect(podStatus(pending)).toBe('Pending');
+  });
+
   it('stops at the tracked resources without live objects', () => {
     const tree = buildTree(app, null);
     expect(tree.nodes.size).toBe(4);
@@ -126,5 +147,33 @@ describe('pod status', () => {
       'Progressing'
     );
     expect(podHealth({ metadata: { name: 'p' }, status: { phase: 'Failed' } })).toBe('Degraded');
+  });
+});
+
+describe('recentCrash', () => {
+  const now = Date.parse('2026-01-01T12:00:00Z');
+  const pod = (finishedAt: string, reason = 'Error', exitCode = 1) => ({
+    metadata: { name: 'p', namespace: 'ns' },
+    spec: { containers: [{ name: 'c' }] },
+    status: {
+      phase: 'Running',
+      containerStatuses: [
+        {
+          name: 'c',
+          ready: true,
+          restartCount: 5,
+          state: { running: {} },
+          lastState: { terminated: { reason, exitCode, finishedAt } },
+        },
+      ],
+    },
+  });
+  it('marks a running pod that crashed minutes ago as degraded', () => {
+    expect(recentCrash(pod('2026-01-01T11:57:00Z'), now)).toBe('Error');
+    expect(podHealth(pod('2026-01-01T11:57:00Z'), now)).toBe('Degraded');
+  });
+  it('forgets old crashes and clean exits', () => {
+    expect(podHealth(pod('2026-01-01T10:00:00Z'), now)).toBe('Healthy');
+    expect(podHealth(pod('2026-01-01T11:59:00Z', 'Completed', 0), now)).toBe('Healthy');
   });
 });

@@ -23,6 +23,7 @@ import {
 } from '@mui/material';
 import React from 'react';
 import { PodJson } from '../model/types';
+import { useTargetCluster } from './common';
 
 const TAILS = [100, 500, 1000, 5000];
 
@@ -47,6 +48,7 @@ function highlight(line: string, q: string): React.ReactNode {
 }
 
 export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void }) {
+  const cluster = useTargetCluster();
   const containers = containersOf(pod);
   const crashed = (pod.status?.containerStatuses || []).find(c => (c.restartCount || 0) > 0)?.name;
   const [container, setContainer] = React.useState(crashed || containers[0] || '');
@@ -71,7 +73,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
       // Headlamp's resource classes are heterogeneous; only construction and getLogs are used.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const PodClass = (K8s.ResourceClasses as Record<string, any>).Pod;
-      const obj = new PodClass({ kind: 'Pod', apiVersion: 'v1', ...pod });
+      const obj = new PodClass({ kind: 'Pod', apiVersion: 'v1', ...pod }, cluster || undefined);
       cancel = obj.getLogs(
         container,
         (result: { logs: string[] } | string[]) => {
@@ -90,7 +92,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
       setError((err as Error).message || String(err));
     }
     return () => cancel?.();
-  }, [pod.metadata.name, pod.metadata.namespace, container, tail, previous, follow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cluster, pod.metadata.name, pod.metadata.namespace, container, tail, previous, follow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     if (stick.current) bottom.current?.scrollIntoView({ block: 'end' });

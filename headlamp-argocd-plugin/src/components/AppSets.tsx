@@ -28,7 +28,15 @@ import {
 } from '../model/app';
 import { ApplicationJson, ApplicationSetJson } from '../model/types';
 import { ApplicationSet, ROUTES } from '../resources';
-import { appURL, HEALTH, HealthBadge, isNotFound, SyncBadge, useApplications } from './common';
+import {
+  appLink,
+  HEALTH,
+  HealthBadge,
+  isNotFound,
+  NotInstalled,
+  SyncBadge,
+  useApplications,
+} from './common';
 
 export function generatorTypes(spec: ApplicationSetJson['spec']): string[] {
   return (spec?.generators || []).flatMap(g => Object.keys(g));
@@ -75,14 +83,17 @@ function errorConditions(set: ApplicationSetJson) {
 export function AppSetList() {
   const [items, error] = ApplicationSet.useList();
   const { apps } = useApplications();
-  if (error && !items) {
+  if (error && !items?.length) {
     return (
       <SectionBox title="ApplicationSets">
-        <Alert severity={isNotFound(error) ? 'info' : 'error'}>
-          {isNotFound(error)
-            ? 'The ApplicationSet CRD is not installed in this cluster.'
-            : `Could not list ApplicationSets: ${(error as { message?: string }).message || error}`}
-        </Alert>
+        {isNotFound(error) ? (
+          <NotInstalled route={ROUTES.appSets} />
+        ) : (
+          <Alert severity="error">
+            Could not list ApplicationSets:{' '}
+            {(error as { message?: string }).message || String(error)}
+          </Alert>
+        )}
       </SectionBox>
     );
   }
@@ -229,7 +240,7 @@ export function AppSetDetail() {
             {
               label: 'Name',
               getter: (a: ApplicationJson) => (
-                <MuiLink component={RouterLink} to={appURL(a.metadata.name, a.metadata.namespace)}>
+                <MuiLink component={RouterLink} to={appLink(a)}>
                   {a.metadata.name}
                 </MuiLink>
               ),

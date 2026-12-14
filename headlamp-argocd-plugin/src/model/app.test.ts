@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appKey,
   autoSyncPatch,
   buildApplication,
   clusterOf,
   commitURL,
   compareApps,
+  compareBy,
   countApps,
   deletionFinalizers,
   deploysHere,
@@ -44,6 +46,7 @@ describe('sources and labels', () => {
   it('shortens repository URLs', () => {
     expect(shortRepo('https://github.com/org/repo.git')).toBe('github.com/org/repo');
     expect(shortRepo('git@github.com:org/repo.git')).toBe('github.com/org/repo');
+    expect(shortRepo('https://github.com/org/repo.git/')).toBe('github.com/org/repo');
     expect(shortRepo(undefined)).toBe('-');
   });
   it('labels git and helm sources', () => {
@@ -231,5 +234,49 @@ describe('retry and delete', () => {
       deletionFinalizers(['resources-finalizer.argocd.argoproj.io/background', 'other'], false)
     ).toEqual(['other']);
     expect(deletionFinalizers(undefined, true)).toEqual(['resources-finalizer.argocd.argoproj.io']);
+  });
+});
+
+describe('list filters, sorting and rollback sync', () => {
+  const mk = (name: string, created: string, extra: Partial<ApplicationJson> = {}) =>
+    ({
+      metadata: { name, namespace: 'argocd', creationTimestamp: created },
+      ...extra,
+    } as ApplicationJson);
+  const auto = mk('auto', '2026-01-01T00:00:00Z', { spec: { syncPolicy: { automated: {} } } });
+  const manual = mk('manual-app', '2026-01-05T00:00:00Z', {
+    status: { operationState: { phase: 'Succeeded', finishedAt: '2026-02-01T00:00:00Z' } },
+  });
+
+  it('filters by auto-sync and favourites', () => {
+    expect(matchesFilter(auto, { autoSync: ['on'] })).toBe(true);
+    expect(matchesFilter(manual, { autoSync: ['on'] })).toBe(false);
+    expect(matchesFilter(manual, { autoSync: ['off'] })).toBe(true);
+    const fav = new Set([appKey(auto)]);
+    expect(matchesFilter(auto, { favorite: ['yes'] }, fav)).toBe(true);
+    expect(matchesFilter(manual, { favorite: ['yes'] }, fav)).toBe(false);
+    expect(queryToFilter(filterToQuery({ autoSync: ['off'], favorite: ['yes'] }))).toEqual({
+      autoSync: ['off'],
+      favorite: ['yes'],
+    });
+  });
+
+  it('sorts by name, last sync and creation', () => {
+    const list = [manual, auto];
+    expect([...list].sort(compareBy('name')).map(a => a.metadata.name)).toEqual([
+      'auto',
+      'manual-app',
+    ]);
+    expect([...list].sort(compareBy('lastSync'))[0]).toBe(manual);
+    expect([...list].sort(compareBy('created'))[0]).toBe(manual);
+  });
+
+  it('syncs to the sources of a history entry', () => {
+    const p = syncPatch({
+      revisions: ['abc', 'def'],
+      sources: [{ repoURL: 'a' }, { repoURL: 'b' }],
+    }).operation.sync as Record<string, unknown>;
+    expect(p.revisions).toEqual(['abc', 'def']);
+    expect(p.sources).toEqual([{ repoURL: 'a' }, { repoURL: 'b' }]);
   });
 });

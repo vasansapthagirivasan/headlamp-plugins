@@ -44,8 +44,8 @@ export function shortRepo(url?: string): string {
   return url
     .replace(/^[a-z+]+:\/\//, '')
     .replace(/^git@([^:]+):/, '$1/')
-    .replace(/\.git$/, '')
-    .replace(/\/$/, '');
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '');
 }
 
 /** One line per source: "repo › path @ revision" or "repo › chart:version". */
@@ -149,9 +149,23 @@ export interface AppFilter {
   cluster?: string[];
   namespace?: string[];
   state?: AppState[];
+  /** "on" / "off": automated sync enabled or not. */
+  autoSync?: string[];
+  /** ["yes"]: only the applications marked as favourite. */
+  favorite?: string[];
 }
 
-export function matchesFilter(app: ApplicationJson, f: AppFilter): boolean {
+/** Key of an application in the favourites list. */
+export const appKey = (app: ApplicationJson) =>
+  `${app.metadata.namespace || ''}/${app.metadata.name}`;
+
+export function matchesFilter(
+  app: ApplicationJson,
+  f: AppFilter,
+  favorites?: Set<string>
+): boolean {
+  if (f.favorite?.length && !favorites?.has(appKey(app))) return false;
+  if (f.autoSync?.length && !f.autoSync.includes(isAutoSync(app) ? 'on' : 'off')) return false;
   if (f.health?.length && !f.health.includes(healthOf(app))) return false;
   if (f.sync?.length && !f.sync.includes(syncOf(app))) return false;
   if (f.project?.length && !f.project.includes(app.spec?.project || 'default')) return false;
@@ -181,7 +195,16 @@ export function matchesFilter(app: ApplicationJson, f: AppFilter): boolean {
   return q.split(/\s+/).every(term => haystack.includes(term));
 }
 
-const FILTER_KEYS = ['health', 'sync', 'project', 'cluster', 'namespace', 'state'] as const;
+const FILTER_KEYS = [
+  'health',
+  'sync',
+  'project',
+  'cluster',
+  'namespace',
+  'state',
+  'autoSync',
+  'favorite',
+] as const;
 
 /** Filter → URL query string ("?health=Degraded,Missing&q=web"), so filtered views can be shared. */
 export function filterToQuery(f: AppFilter): string {
@@ -214,6 +237,33 @@ export function facet(apps: ApplicationJson[], key: (a: ApplicationJson) => stri
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([value, count]) => ({ value, count }));
+}
+
+export type AppSort = 'urgency' | 'name' | 'lastSync' | 'created';
+
+export const SORT_LABEL: Record<AppSort, string> = {
+  urgency: 'Most urgent first',
+  name: 'Name',
+  lastSync: 'Last synced first',
+  created: 'Newest first',
+};
+
+const lastSyncOf = (a: ApplicationJson) =>
+  a.status?.operationState?.finishedAt || a.status?.operationState?.startedAt || '';
+
+/** Comparator for a sort order; ties fall back to the name. */
+export function compareBy(sort: AppSort) {
+  return (a: ApplicationJson, b: ApplicationJson): number => {
+    const byName = a.metadata.name.localeCompare(b.metadata.name);
+    if (sort === 'name') return byName;
+    if (sort === 'lastSync') return lastSyncOf(b).localeCompare(lastSyncOf(a)) || byName;
+    if (sort === 'created')
+      return (
+        (b.metadata.creationTimestamp || '').localeCompare(a.metadata.creationTimestamp || '') ||
+        byName
+      );
+    return compareApps(a, b);
+  };
 }
 
 /** Most urgent first: health, then out-of-sync, then name. */
@@ -249,12 +299,22 @@ export function refreshPatch(type: 'normal' | 'hard') {
 
 export interface SyncOptions {
   revision?: string;
+  /** Multi-source apps: one revision per source, in order. */
+  revisions?: string[];
+  /** Sync these sources instead of the spec's (rollback to a history entry). */
+  source?: AppSource;
+  sources?: AppSource[];
   prune?: boolean;
   dryRun?: boolean;
   force?: boolean;
   applyOnly?: boolean;
   /** Only these resources (partial sync); empty syncs everything. */
   resources?: Array<{ group?: string; kind?: string; name?: string; namespace?: string }>;
+  /**
+   * The application's spec.syncPolicy.syncOptions. The controller reads CreateNamespace,
+   * ServerSideApply, Replace, … from the operation only, so argocd-server copies them in too.
+   */
+  syncOptions?: string[];
   username?: string;
 }
 
@@ -265,7 +325,11 @@ export interface SyncOptions {
 export function syncPatch(o: SyncOptions) {
   const sync: Record<string, unknown> = {};
   if (o.revision) sync.revision = o.revision;
+  if (o.revisions?.length) sync.revisions = o.revisions;
+  if (o.source) sync.source = o.source;
+  if (o.sources?.length) sync.sources = o.sources;
   if (o.prune) sync.prune = true;
+  if (o.syncOptions?.length) sync.syncOptions = o.syncOptions;
   if (o.dryRun) sync.dryRun = true;
   if (o.force || o.applyOnly) {
     sync.syncStrategy = o.applyOnly ? { apply: { force: !!o.force } } : { hook: { force: true } };
@@ -343,7 +407,44 @@ export interface NewAppInput {
   createNamespace: boolean;
   /** Add the resources finalizer, so deleting the app also deletes what it deployed. */
   cascadeDelete?: boolean;
+  /** Destination by Argo CD cluster name instead of server URL. */
+  destName?: string;
+  /** Sync options beyond CreateNamespace, as Argo CD names them. */
+  serverSideApply?: boolean;
+  pruneLast?: boolean;
+  replace?: boolean;
+  applyOutOfSyncOnly?: boolean;
+  respectIgnoreDifferences?: boolean;
+  skipSchemaValidation?: boolean;
+  prunePropagationPolicy?: '' | 'foreground' | 'background' | 'orphan';
+  /** Retry failed syncs this many times (0 or empty: no retry). */
+  retryLimit?: number;
+  /** Helm: value files, "name=value" parameters and release name. */
+  helmValueFiles?: string[];
+  helmParameters?: string[];
+  helmReleaseName?: string;
+  /** Kustomize: name prefix and image overrides ("nginx=nginx:1.27"). */
+  kustomizeNamePrefix?: string;
+  kustomizeImages?: string[];
+  /** Plain directory: include sub-directories. */
+  directoryRecurse?: boolean;
 }
+
+/** The syncOptions list for the chosen options, in Argo CD's spelling. */
+export function syncOptionsOf(i: NewAppInput): string[] {
+  const o: string[] = [];
+  if (i.createNamespace) o.push('CreateNamespace=true');
+  if (i.serverSideApply) o.push('ServerSideApply=true');
+  if (i.pruneLast) o.push('PruneLast=true');
+  if (i.replace) o.push('Replace=true');
+  if (i.applyOutOfSyncOnly) o.push('ApplyOutOfSyncOnly=true');
+  if (i.respectIgnoreDifferences) o.push('RespectIgnoreDifferences=true');
+  if (i.skipSchemaValidation) o.push('Validate=false');
+  if (i.prunePropagationPolicy) o.push(`PrunePropagationPolicy=${i.prunePropagationPolicy}`);
+  return o;
+}
+
+const clean = (xs?: string[]) => (xs || []).map(x => x.trim()).filter(Boolean);
 
 export function buildApplication(
   i: NewAppInput
@@ -354,7 +455,31 @@ export function buildApplication(
   };
   if (i.chart?.trim()) source.chart = i.chart.trim();
   else source.path = i.path?.trim() || '.';
-  const syncOptions = i.createNamespace ? ['CreateNamespace=true'] : undefined;
+  const valueFiles = clean(i.helmValueFiles);
+  const parameters = clean(i.helmParameters)
+    .filter(p => p.includes('='))
+    .map(p => ({ name: p.slice(0, p.indexOf('=')).trim(), value: p.slice(p.indexOf('=') + 1) }));
+  if (valueFiles.length || parameters.length || i.helmReleaseName?.trim()) {
+    source.helm = {
+      ...(i.helmReleaseName?.trim() ? { releaseName: i.helmReleaseName.trim() } : {}),
+      ...(valueFiles.length ? { valueFiles } : {}),
+      ...(parameters.length ? { parameters } : {}),
+    };
+  }
+  const images = clean(i.kustomizeImages);
+  if (!source.chart && (i.kustomizeNamePrefix?.trim() || images.length)) {
+    source.kustomize = {
+      ...(i.kustomizeNamePrefix?.trim() ? { namePrefix: i.kustomizeNamePrefix.trim() } : {}),
+      ...(images.length ? { images } : {}),
+    };
+  }
+  if (!source.chart && i.directoryRecurse) source.directory = { recurse: true };
+  const opts = syncOptionsOf(i);
+  const syncOptions = opts.length ? opts : undefined;
+  const retry =
+    i.retryLimit && i.retryLimit > 0
+      ? { limit: i.retryLimit, backoff: { duration: '5s', factor: 2, maxDuration: '3m' } }
+      : undefined;
   return {
     apiVersion: 'argoproj.io/v1alpha1',
     kind: 'Application',
@@ -366,12 +491,18 @@ export function buildApplication(
     spec: {
       project: i.project || 'default',
       source,
-      destination: { server: i.destServer.trim() || IN_CLUSTER, namespace: i.destNamespace.trim() },
-      ...(i.autoSync || syncOptions
+      destination: {
+        ...(i.destName?.trim()
+          ? { name: i.destName.trim() }
+          : { server: i.destServer.trim() || IN_CLUSTER }),
+        namespace: i.destNamespace.trim(),
+      },
+      ...(i.autoSync || syncOptions || retry
         ? {
             syncPolicy: {
               ...(i.autoSync ? { automated: { prune: i.prune, selfHeal: i.selfHeal } } : {}),
               ...(syncOptions ? { syncOptions } : {}),
+              ...(retry ? { retry } : {}),
             },
           }
         : {}),

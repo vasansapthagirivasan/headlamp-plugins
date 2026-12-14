@@ -1,6 +1,7 @@
 /**
- * Applications page: status tiles that double as filters, search, project filter, and a card or
- * table view sorted by urgency (degraded / out-of-sync first).
+ * Applications page: status tiles that double as filters, search, cluster / namespace / project /
+ * auto-sync filters, favourites, a choice of sort order, bulk refresh and sync of the shown
+ * applications, and a card or table view.
  */
 import { Icon } from '@iconify/react';
 import { DateLabel, Loader, SimpleTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
@@ -12,49 +13,99 @@ import {
   Card,
   CardActionArea,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  IconButton,
   InputAdornment,
+  LinearProgress,
   Link as MuiLink,
   MenuItem,
+  Switch,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from '@mui/material';
+import { useSnackbar } from 'notistack';
 import React from 'react';
 import { Link as RouterLink, useHistory, useLocation } from 'react-router-dom';
 import {
   AppFilter,
+  appKey,
+  AppSort,
   clusterOf,
-  compareApps,
+  compareBy,
   countApps,
   destinationLabel,
   facet,
   filterToQuery,
   HEALTH_ORDER,
   healthOf,
+  isAutoSync,
   isOperationRunning,
   matchesFilter,
   queryToFilter,
+  refreshPatch,
+  SORT_LABEL,
   sourceLabel,
   sourcesOf,
   syncFailed,
   syncOf,
+  syncPatch,
 } from '../model/app';
 import { ApplicationJson, HealthStatus, SyncStatus } from '../model/types';
-import { Application } from '../resources';
+import { Application, ROUTES } from '../resources';
 import { AppActions } from './Actions';
 import {
   appURL,
   HEALTH,
   HealthBadge,
   isNotFound,
+  NotInstalled,
   SYNC,
   SyncBadge,
-  useApplications,
+  useAppPermission,
+  useArgoClusters,
 } from './common';
 import { NewAppDialog } from './NewApp';
 
 const VIEW_KEY = 'headlamp-argocd-plugin.view';
+const FAVORITES_KEY = 'headlamp-argocd-plugin.favorites';
+const SORT_KEY = 'headlamp-argocd-plugin.sort';
+const FLEET_KEY = 'headlamp-argocd-plugin.fleet';
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage may be unavailable; the choice then lasts for this visit only.
+  }
+}
+
+/** Favourite applications, kept in this browser. */
+function useFavorites(): [Set<string>, (key: string) => void] {
+  const [list, setList] = React.useState<string[]>(() => readStored(FAVORITES_KEY, []));
+  const toggleFav = (key: string) =>
+    setList(prev => {
+      const next = prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key];
+      store(FAVORITES_KEY, next);
+      return next;
+    });
+  return [React.useMemo(() => new Set(list), [list]), toggleFav];
+}
 
 function readView(): 'cards' | 'table' {
   try {
@@ -118,8 +169,40 @@ function toggle<T>(list: T[] | undefined, v: T): T[] {
   return l.includes(v) ? l.filter(x => x !== v) : [...l, v];
 }
 
-function AppCard({ item }: { item: Application }) {
+function FavoriteButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <Tooltip title={on ? 'Remove from favourites' : 'Add to favourites'}>
+      <IconButton
+        size="small"
+        aria-label={on ? 'Remove from favourites' : 'Add to favourites'}
+        aria-pressed={on}
+        onClick={e => {
+          e.stopPropagation();
+          onToggle();
+        }}
+        onMouseDown={e => e.stopPropagation()}
+        sx={{ color: on ? '#f4c030' : 'text.disabled' }}
+      >
+        <Icon icon={on ? 'mdi:star' : 'mdi:star-outline'} width={20} />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+function AppCard({
+  item,
+  home,
+  favorite,
+  onFavorite,
+}: {
+  item: Application;
+  /** The Headlamp cluster running this app's Argo CD, shown in the fleet view. */
+  home?: string;
+  favorite: boolean;
+  onFavorite: () => void;
+}) {
   const app = item.jsonData as ApplicationJson;
+  const labels = Object.entries(app.metadata.labels || {});
   const history = useHistory();
   const health = healthOf(app);
   const op = app.status?.operationState;
@@ -134,7 +217,9 @@ function AppCard({ item }: { item: Application }) {
       }}
     >
       <CardActionArea
-        onClick={() => history.push(appURL(app.metadata.name, app.metadata.namespace))}
+        onClick={() =>
+          history.push(appURL(app.metadata.name, app.metadata.namespace, item.cluster))
+        }
         sx={{ p: 2, flex: 1, display: 'block' }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
@@ -152,7 +237,36 @@ function AppCard({ item }: { item: Application }) {
           {app.spec?.project && app.spec.project !== 'default' && (
             <Chip size="small" label={app.spec.project} variant="outlined" />
           )}
+          <FavoriteButton on={favorite} onToggle={onFavorite} />
         </Box>
+        {home && (
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+            Argo CD in {home}
+          </Typography>
+        )}
+        {labels.length > 0 && (
+          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mb: 1 }}>
+            {labels.slice(0, 3).map(([k, v]) => (
+              <Chip
+                key={k}
+                size="small"
+                variant="outlined"
+                label={`${k}=${v}`}
+                sx={{ height: 20, fontSize: '0.7rem', maxWidth: 200 }}
+              />
+            ))}
+            {labels.length > 3 && (
+              <Tooltip
+                title={labels
+                  .slice(3)
+                  .map(([k, v]) => `${k}=${v}`)
+                  .join(', ')}
+              >
+                <Chip size="small" label={`+${labels.length - 3}`} sx={{ height: 20 }} />
+              </Tooltip>
+            )}
+          </Box>
+        )}
         <Box sx={{ display: 'flex', gap: 2, mb: 1.5 }}>
           <HealthBadge status={health} message={app.status?.health?.message} />
           <SyncBadge status={syncOf(app)} />
@@ -239,6 +353,128 @@ function FacetSelect({
   );
 }
 
+type BulkAction = 'refresh' | 'sync';
+
+/**
+ * Refresh or sync many applications at once, after a confirmation that lists them. Each
+ * application is patched on its own, so one failure (for example no permission in a namespace)
+ * does not stop the others; the result of each is shown.
+ */
+function BulkDialog({
+  action,
+  items,
+  onClose,
+}: {
+  action: BulkAction;
+  items: Application[];
+  onClose: () => void;
+}) {
+  const { enqueueSnackbar } = useSnackbar();
+  const [results, setResults] = React.useState<Record<string, string | null>>({});
+  const [running, setRunning] = React.useState(false);
+  const done = Object.keys(results).length;
+  const failed = Object.values(results).filter(Boolean).length;
+  const run = async () => {
+    setRunning(true);
+    for (const item of items) {
+      const app = item.jsonData as ApplicationJson;
+      const key = appKey(app);
+      // The controller drops an operation written while another one runs, so skip those.
+      if (action === 'sync' && isOperationRunning(app)) {
+        setResults(r => ({ ...r, [key]: 'Skipped: an operation is running' }));
+        continue;
+      }
+      try {
+        await item.patch(
+          (action === 'refresh'
+            ? refreshPatch('normal')
+            : syncPatch({ syncOptions: app.spec?.syncPolicy?.syncOptions })) as never
+        );
+        setResults(r => ({ ...r, [key]: null }));
+      } catch (err) {
+        setResults(r => ({ ...r, [key]: (err as Error).message || String(err) }));
+      }
+    }
+    setRunning(false);
+    enqueueSnackbar(
+      `${action === 'refresh' ? 'Refresh' : 'Sync'} requested for ${
+        action === 'sync' ? items.length - running_ : items.length
+      } applications`,
+      {
+        variant: 'success',
+      }
+    );
+  };
+  const running_ = items.filter(i => isOperationRunning(i.jsonData as ApplicationJson)).length;
+  return (
+    <Dialog open onClose={running ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>
+        {action === 'refresh' ? 'Refresh' : 'Sync'} {items.length} applications
+      </DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" sx={{ mb: 1.5 }}>
+          {action === 'refresh'
+            ? 'Argo CD compares each application with Git again. Nothing is changed in the cluster.'
+            : 'Each application is synced to its target revision with its own sync options. Resources are not pruned unless the application prunes automatically.'}
+        </Typography>
+        {action === 'sync' && running_ > 0 && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            {running_} of them have an operation running and are skipped; sync them again once it
+            finishes.
+          </Alert>
+        )}
+        {running && <LinearProgress variant="determinate" value={(done / items.length) * 100} />}
+        <Box sx={{ maxHeight: 320, overflow: 'auto', mt: 1 }}>
+          {items.map(i => {
+            const key = appKey(i.jsonData as ApplicationJson);
+            const r = results[key];
+            return (
+              <Box key={key} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.25 }}>
+                <Box sx={{ width: 20, display: 'flex' }}>
+                  {key in results ? (
+                    <Icon
+                      icon={r ? 'mdi:close-circle' : 'mdi:check-circle'}
+                      color={r ? '#e96d76' : '#18be94'}
+                    />
+                  ) : null}
+                </Box>
+                <Typography variant="body2" sx={{ flex: 1 }}>
+                  {i.metadata.name}
+                </Typography>
+                {r && (
+                  <Typography variant="caption" color="error.main" noWrap title={r}>
+                    {r}
+                  </Typography>
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+        {done === items.length && failed > 0 && (
+          <Alert severity="error" sx={{ mt: 1.5 }}>
+            {failed} of {items.length} failed. Your permissions may not allow it in every namespace.
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={running}>
+          {done === items.length ? 'Close' : 'Cancel'}
+        </Button>
+        {done < items.length && (
+          <Button
+            variant="contained"
+            color={action === 'sync' ? 'primary' : 'inherit'}
+            onClick={run}
+            disabled={running}
+          >
+            {action === 'refresh' ? 'Refresh' : 'Sync'} {items.length}
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 /** One chip per destination cluster with its app count and health mix; click to filter. */
 function ClusterOverview({
   apps,
@@ -305,7 +541,18 @@ function ClusterOverview({
 }
 
 export function AppList() {
-  const { items, error } = useApplications();
+  // Fleet view: the applications of every Headlamp cluster that runs Argo CD, in one list.
+  const argoClusters = useArgoClusters();
+  const [fleet, setFleetState] = React.useState(() => readStored(FLEET_KEY, false));
+  const setFleet = (on: boolean) => {
+    setFleetState(on);
+    store(FLEET_KEY, on);
+  };
+  const fleetOn = fleet && (argoClusters?.length || 0) > 1;
+  const [items, error] = Application.useList({
+    ...(fleetOn ? { clusters: argoClusters! } : {}),
+    refetchInterval: 15000,
+  });
   const location = useLocation();
   const history = useHistory();
   // Filters live in the URL, so a filtered view can be bookmarked or shared.
@@ -317,6 +564,13 @@ export function AppList() {
     });
   const [view, setView] = React.useState<'cards' | 'table'>(readView);
   const [creating, setCreating] = React.useState(false);
+  const [favorites, toggleFav] = useFavorites();
+  const [sort, setSortState] = React.useState<AppSort>(() => readStored(SORT_KEY, 'urgency'));
+  const setSort = (s: AppSort) => {
+    setSortState(s);
+    store(SORT_KEY, s);
+  };
+  const [bulk, setBulk] = React.useState<BulkAction | null>(null);
 
   const all = React.useMemo(() => items || [], [items]);
   const json = React.useMemo(() => all.map(i => i.jsonData as ApplicationJson), [all]);
@@ -328,14 +582,26 @@ export function AppList() {
     [json]
   );
   const failedCount = React.useMemo(() => json.filter(syncFailed).length, [json]);
+  const autoSyncFacet = React.useMemo(
+    () => facet(json, a => (isAutoSync(a) ? 'on' : 'off')),
+    [json]
+  );
+  const favCount = React.useMemo(
+    () => json.filter(a => favorites.has(appKey(a))).length,
+    [json, favorites]
+  );
   const syncingCount = React.useMemo(() => json.filter(isOperationRunning).length, [json]);
   const shown = React.useMemo(
     () =>
       all
-        .filter(i => matchesFilter(i.jsonData as ApplicationJson, filter))
-        .sort((a, b) => compareApps(a.jsonData as ApplicationJson, b.jsonData as ApplicationJson)),
-    [all, filter]
+        .filter(i => matchesFilter(i.jsonData as ApplicationJson, filter, favorites))
+        .sort((a, b) =>
+          compareBy(sort)(a.jsonData as ApplicationJson, b.jsonData as ApplicationJson)
+        ),
+    [all, filter, favorites, sort]
   );
+  // Bulk actions need patch on applications; checked once, for the first shown application.
+  const canBulk = useAppPermission(shown[0] || null, 'patch');
 
   const changeView = (v: 'cards' | 'table' | null) => {
     if (!v) return;
@@ -347,17 +613,19 @@ export function AppList() {
     }
   };
 
-  if (error && !items) {
+  if (error && !items?.length) {
     return (
       <Box sx={{ p: 2 }}>
         <Typography variant="h4" component="h1" sx={{ mb: 2 }}>
           Applications
         </Typography>
-        <Alert severity={isNotFound(error) ? 'info' : 'error'}>
-          {isNotFound(error)
-            ? 'Argo CD is not installed in this cluster (the argoproj.io Application CRD was not found).'
-            : `Could not list applications: ${(error as { message?: string }).message || error}`}
-        </Alert>
+        {isNotFound(error) ? (
+          <NotInstalled route={ROUTES.apps} />
+        ) : (
+          <Alert severity="error">
+            Could not list applications: {(error as { message?: string }).message || String(error)}
+          </Alert>
+        )}
       </Box>
     );
   }
@@ -450,6 +718,13 @@ export function AppList() {
             ),
           }}
         />
+        {(argoClusters?.length || 0) > 1 && (
+          <FormControlLabel
+            control={<Switch checked={fleet} onChange={e => setFleet(e.target.checked)} />}
+            label={`All Argo CD instances (${argoClusters!.length})`}
+            title="Applications of every Headlamp cluster that runs Argo CD"
+          />
+        )}
         <FacetSelect
           label="Cluster"
           all="All clusters"
@@ -471,6 +746,35 @@ export function AppList() {
           value={filter.project}
           onChange={v => setFilter(f => ({ ...f, project: v }))}
         />
+        <FacetSelect
+          label="Auto-sync"
+          all="Any sync policy"
+          options={autoSyncFacet}
+          value={filter.autoSync}
+          onChange={v => setFilter(f => ({ ...f, autoSync: v }))}
+        />
+        <Chip
+          icon={<Icon icon={filter.favorite?.length ? 'mdi:star' : 'mdi:star-outline'} />}
+          label={`Favourites (${favCount})`}
+          color={filter.favorite?.length ? 'warning' : 'default'}
+          variant={filter.favorite?.length ? 'filled' : 'outlined'}
+          onClick={() => setFilter(f => ({ ...f, favorite: f.favorite?.length ? [] : ['yes'] }))}
+          aria-pressed={!!filter.favorite?.length}
+        />
+        <TextField
+          select
+          size="small"
+          label="Sort"
+          value={sort}
+          onChange={e => setSort(e.target.value as AppSort)}
+          sx={{ minWidth: 170 }}
+        >
+          {(Object.keys(SORT_LABEL) as AppSort[]).map(s => (
+            <MenuItem key={s} value={s}>
+              {SORT_LABEL[s]}
+            </MenuItem>
+          ))}
+        </TextField>
         {filtered && (
           <Button size="small" onClick={() => setFilter({})}>
             Clear filters
@@ -480,6 +784,26 @@ export function AppList() {
           {shown.length} of {counts.total}
         </Typography>
         <Box sx={{ flex: 1 }} />
+        {canBulk && shown.length > 1 && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Icon icon="mdi:refresh" />}
+              onClick={() => setBulk('refresh')}
+            >
+              Refresh {shown.length}
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Icon icon="mdi:sync" />}
+              onClick={() => setBulk('sync')}
+            >
+              Sync {shown.length}
+            </Button>
+          </>
+        )}
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => changeView(v)}>
           <ToggleButton value="cards" aria-label="Cards">
             <Icon icon="mdi:view-grid-outline" width={20} />
@@ -512,7 +836,13 @@ export function AppList() {
           }}
         >
           {shown.map(i => (
-            <AppCard key={i.metadata.uid || i.metadata.name} item={i} />
+            <AppCard
+              key={i.metadata.uid || i.metadata.name}
+              item={i}
+              home={fleetOn ? i.cluster : undefined}
+              favorite={favorites.has(appKey(i.jsonData as ApplicationJson))}
+              onFavorite={() => toggleFav(appKey(i.jsonData as ApplicationJson))}
+            />
           ))}
         </Box>
       ) : (
@@ -521,11 +851,30 @@ export function AppList() {
           emptyMessage="No application matches the filters."
           columns={[
             {
+              label: '',
+              getter: (i: Application) => (
+                <FavoriteButton
+                  on={favorites.has(appKey(i.jsonData as ApplicationJson))}
+                  onToggle={() => toggleFav(appKey(i.jsonData as ApplicationJson))}
+                />
+              ),
+            },
+            {
               label: 'Name',
               getter: (i: Application) => (
-                <MuiLink component={RouterLink} to={appURL(i.metadata.name, i.metadata.namespace)}>
-                  {i.metadata.name}
-                </MuiLink>
+                <Box>
+                  <MuiLink
+                    component={RouterLink}
+                    to={appURL(i.metadata.name, i.metadata.namespace, i.cluster)}
+                  >
+                    {i.metadata.name}
+                  </MuiLink>
+                  {fleetOn && (
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      Argo CD in {i.cluster}
+                    </Typography>
+                  )}
+                </Box>
               ),
               sort: (i: Application) => i.metadata.name,
             },
@@ -580,6 +929,7 @@ export function AppList() {
         />
       )}
       {creating && <NewAppDialog onClose={() => setCreating(false)} />}
+      {bulk && <BulkDialog action={bulk} items={shown} onClose={() => setBulk(null)} />}
     </Box>
   );
 }

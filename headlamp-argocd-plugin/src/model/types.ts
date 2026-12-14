@@ -45,9 +45,13 @@ export interface AppSource {
   targetRevision?: string;
   chart?: string;
   ref?: string;
-  helm?: { valueFiles?: string[]; releaseName?: string };
-  kustomize?: object;
-  directory?: object;
+  helm?: {
+    valueFiles?: string[];
+    releaseName?: string;
+    parameters?: Array<{ name: string; value: string }>;
+  };
+  kustomize?: { namePrefix?: string; images?: string[] };
+  directory?: { recurse?: boolean };
 }
 
 export interface AppDestination {
@@ -148,13 +152,23 @@ export interface AppProjectJson extends KubeJson {
     clusterResourceWhitelist?: Array<{ group?: string; kind?: string }>;
     namespaceResourceBlacklist?: Array<{ group?: string; kind?: string }>;
     roles?: Array<{ name: string; description?: string; policies?: string[] }>;
-    syncWindows?: Array<{ kind?: string; schedule?: string; duration?: string }>;
+    syncWindows?: SyncWindow[];
   };
 }
 
 /** Live objects used to grow the resource tree below the objects Argo CD tracks. */
 export interface PodJson extends KubeJson {
-  spec?: { nodeName?: string; containers?: Array<{ name: string; image?: string }> };
+  spec?: {
+    nodeName?: string;
+    containers?: Array<{
+      name: string;
+      image?: string;
+      resources?: {
+        requests?: { cpu?: string; memory?: string };
+        limits?: { cpu?: string; memory?: string };
+      };
+    }>;
+  };
   status?: {
     phase?: string;
     reason?: string;
@@ -168,6 +182,9 @@ export interface PodJson extends KubeJson {
         terminated?: { reason?: string; exitCode?: number };
         running?: object;
       };
+      lastState?: {
+        terminated?: { reason?: string; exitCode?: number; finishedAt?: string };
+      };
     }>;
   };
 }
@@ -175,4 +192,16 @@ export interface PodJson extends KubeJson {
 export interface ReplicaSetJson extends KubeJson {
   spec?: { replicas?: number };
   status?: { replicas?: number; readyReplicas?: number };
+}
+
+/** AppProject sync window (allow or deny syncs on a cron schedule). */
+export interface SyncWindow {
+  kind?: string;
+  schedule?: string;
+  duration?: string;
+  applications?: string[];
+  namespaces?: string[];
+  clusters?: string[];
+  manualSync?: boolean;
+  timeZone?: string;
 }

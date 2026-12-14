@@ -17,7 +17,15 @@ import { Link as RouterLink, useParams } from 'react-router-dom';
 import { destinationLabel, healthOf, syncOf } from '../model/app';
 import { ApplicationJson, AppProjectJson } from '../model/types';
 import { AppProject, ROUTES } from '../resources';
-import { appURL, HealthBadge, isNotFound, Mono, SyncBadge, useApplications } from './common';
+import {
+  appLink,
+  HealthBadge,
+  isNotFound,
+  Mono,
+  NotInstalled,
+  SyncBadge,
+  useApplications,
+} from './common';
 
 function projectURL(name: string, namespace?: string) {
   return Router.createRouteURL(ROUTES.project, { name, namespace: namespace || 'argocd' });
@@ -41,14 +49,16 @@ function Chips({ items }: { items: string[] }) {
 export function ProjectList() {
   const [items, error] = AppProject.useList();
   const { apps } = useApplications();
-  if (error && !items) {
+  if (error && !items?.length) {
     return (
       <SectionBox title="Projects">
-        <Alert severity={isNotFound(error) ? 'info' : 'error'}>
-          {isNotFound(error)
-            ? 'The AppProject CRD is not installed in this cluster.'
-            : `Could not list projects: ${(error as { message?: string }).message || error}`}
-        </Alert>
+        {isNotFound(error) ? (
+          <NotInstalled route={ROUTES.projects} />
+        ) : (
+          <Alert severity="error">
+            Could not list projects: {(error as { message?: string }).message || String(error)}
+          </Alert>
+        )}
       </SectionBox>
     );
   }
@@ -219,7 +229,7 @@ export function ProjectDetail() {
             {
               label: 'Name',
               getter: (a: ApplicationJson) => (
-                <MuiLink component={RouterLink} to={appURL(a.metadata.name, a.metadata.namespace)}>
+                <MuiLink component={RouterLink} to={appLink(a)}>
                   {a.metadata.name}
                 </MuiLink>
               ),

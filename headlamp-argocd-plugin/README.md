@@ -15,41 +15,61 @@ It talks only to the **Kubernetes API** with your own Headlamp permissions. It d
 - Status tiles that double as filters: Healthy, Progressing, Degraded, Suspended, Missing,
   Synced, OutOfSync, **Sync failed** and **Syncing**.
 - **Cluster overview**: one chip per destination cluster with its app count and health mix.
-- Filters for **cluster**, **destination namespace** and **project**, plus search across name,
-  repository, path, namespace and labels. All filters live in the URL, so a filtered view can be
-  bookmarked or shared.
-- Card or table view, sorted so broken and out-of-sync apps come first, with Sync and Refresh on
-  every card. Apps being deleted are marked.
-- **New application** form for a Git directory or a Helm chart, with a live YAML preview, a
-  one-click example and the option to delete the deployed resources together with the app.
+- Filters for **cluster**, **destination namespace**, **project** and **auto-sync**, plus search
+  across name, repository, path, namespace and labels. All filters live in the URL, so a filtered
+  view can be bookmarked or shared.
+- Card or table view with **sorting** (most urgent first, name, last sync, …), **favourites**,
+  labels on the cards, and Sync / Refresh on every card.
+- **Bulk refresh and sync** of the applications shown, with a result per application.
+- **Fleet view**: when several Headlamp clusters run Argo CD, one switch lists the applications of
+  all of them together.
+- **New application** form: suggestions for repositories, paths, revisions, clusters and
+  namespaces taken from what already exists; destination by URL or by name; warnings when the
+  project does not allow the repository or destination (Argo CD's own rules); all sync options,
+  retry, Helm and Kustomize parameters; edit as YAML before creating.
 
 **Application page**
 
-- Header with health, sync and counts of resources that are out of sync or not healthy.
-- Summary: source (repository and commit links), destination, project, owning ApplicationSet,
-  sync policy with retry settings, last sync, images and external URLs.
-- Banner for a running sync, or for a failed one with the failing resources and a **Retry**
-  button that repeats the last operation.
+- Header with health, sync and counts of resources that are out of sync or not healthy; links to
+  the owning ApplicationSet and to the parent application (app of apps).
+- Summary: source (repository and commit links), destination, project, sync policy with retry
+  settings, last sync, images and external URLs.
+- Banners for a running or failed sync (with **Retry**) and for **sync windows** that currently
+  block syncing, with the time they end.
+- **Multi-cluster**: when the application deploys to another cluster that Headlamp knows (by name
+  or API server URL), its live objects, pods, logs and events are read from that cluster.
 - **Tree**: Application → tracked resources → ReplicaSets / Jobs → **Pods**, with live health
-  (computed from the objects, since Argo CD 3.x stores none per resource), ready counts and
-  restarts. Search, _Problems only_, zoom. Clicking a node shows its details, images and **recent
-  events**, with **Logs** for pods and a link to Headlamp's page for the object.
-- **Pods**: every pod of the app with container states, restarts and the reason of the last crash,
-  **CPU and memory** (when metrics-server is installed), node and age.
+  (Argo CD 3.x stores none per resource), ready counts and restarts. Supporting objects
+  (configuration, access, policy) are grouped and can be expanded; pods can be shown as squares;
+  traffic links show Ingress → Service → workload. Child applications show their own health.
+- **Resource drawer**: summary, **Live YAML** (never Secret contents), **Changes** (which field
+  managers changed which fields and when, with changes made outside Argo CD called out), events,
+  "used by" for ConfigMaps and Secrets, **Sync this resource** and **Restart** for workloads.
+- **Pods**: container states, restarts and the reason of the last crash, CPU and memory, node and
+  age, grouped by node with node usage; the app's **CPU and memory used against requests and
+  limits** with sizing hints. Crash-looping pods count as degraded between restarts.
 - **Logs** viewer: container picker, tail size, follow, previous (crashed) container, search with
-  highlighting and only-matching lines, wrap, download.
-- **Resources**: sortable table with sync, health, prune and live status.
-- **History**: per-resource result of the last sync, every deployment with commit links, and
-  **Redeploy** of an older revision (when automated sync is off).
-- **Events** and **Manifest** (copy, or edit through Headlamp's editor).
-- Actions: **Sync** (revision, prune, dry run, apply only, force, chosen resources only),
-  **Refresh / Hard refresh**, **Auto-sync** (prune, self-heal), **Terminate** a running sync,
-  **Delete** with the choice to delete the deployed resources too or keep them.
+  highlighting, wrap, download.
+- **Resources**, **History** with **Roll back** to an older deployment (multi-source too),
+  **Events** and **Manifest**.
+- Actions: **Sync** (revision, prune, dry run, apply only, force, chosen resources only, with the
+  application's sync options), **Refresh / Hard refresh**, **Auto-sync**, **Terminate**,
+  **Delete** with or without the deployed resources.
+
+**Resources page**
+
+- Every resource tracked by every application in one searchable table, with kind, namespace,
+  cluster and out-of-sync / to-prune filters. **Show pods** adds the pods of each application,
+  read live from its cluster, with an _Unhealthy pods_ filter.
 
 **Everywhere else in Headlamp**
 
-- Pages for Deployments, Services, ConfigMaps and other objects show a **"Managed by Argo CD
-  application X"** banner with that app's health and sync, linking back to the application.
+- Resource pages of objects deployed by Argo CD show a **"Managed by Argo CD application X"**
+  banner under the title, with health, sync and what happens to manual changes.
+- Resource lists (Deployments, Services, ConfigMaps, …) get an **Argo CD** column with the
+  managing application, its health and sync. It can be turned off in the plugin settings.
+- Headlamp's **Map** gets an _Argo CD applications_ source that links each application to its
+  workloads, Services and Ingresses.
 
 **ApplicationSets and projects**
 
@@ -61,28 +81,25 @@ It talks only to the **Kubernetes API** with your own Headlamp permissions. It d
 **Built to stay fast and safe**
 
 - Only the Kubernetes API, with the signed-in user's RBAC. Buttons for actions the user may not
-  perform are hidden; one permission check per namespace, not per application.
-- Live updates through watches, with a slow refetch as a safety net.
-- Live objects are loaded only for the namespaces of the application being viewed.
+  perform are hidden. No argocd-server, no telemetry, no other network calls.
+- Argo CD's repository and cluster credential Secrets are never read, and Secret contents are
+  never shown.
+- Live updates through watches, with a slow refetch as a safety net; live objects are loaded only
+  for the namespaces of the application being viewed.
 
 ### How it compares with the Argo CD web UI
 
-|                                         | Argo CD UI           | This plugin                                    |
-| --------------------------------------- | -------------------- | ---------------------------------------------- |
-| Needs `argocd-server` + its own login   | yes                  | no, uses Kubernetes RBAC                       |
-| Resource tree                           | yes                  | yes, down to pods with live status             |
-| Pod logs                                | yes                  | yes, with search, previous container, download |
-| Pod CPU / memory, restarts, last crash  | no                   | yes                                            |
-| Shell, port-forward, YAML of any object | no                   | yes (Headlamp)                                 |
-| See which app owns a Deployment         | no (from the object) | banner on every resource page                  |
-| Cluster / namespace / state filters     | yes                  | yes, shareable through the URL                 |
-| Retry a failed sync                     | yes                  | yes                                            |
-| Rest of the cluster in the same UI      | no                   | yes (Headlamp)                                 |
-| Live diff against Git                   | yes                  | no (needs the repo server; planned)            |
-
-The trees go down to the pods only for applications that deploy into the cluster Headlamp is
-looking at (`https://kubernetes.default.svc`). For applications that deploy to other clusters, the
-plugin shows what Argo CD tracks, and you can add those clusters to Headlamp to inspect them.
+|                                          | Argo CD UI           | This plugin                                    |
+| ---------------------------------------- | -------------------- | ---------------------------------------------- |
+| Needs `argocd-server` + its own login    | yes                  | no, uses Kubernetes RBAC                       |
+| Resource tree                            | yes                  | yes, down to pods with live status             |
+| Pod logs                                 | yes                  | yes, with search, previous container, download |
+| Pod CPU / memory, requests vs usage      | no                   | yes                                            |
+| Shell, port-forward, YAML of any object  | no                   | yes (Headlamp)                                 |
+| See which app owns an object             | no (from the object) | banner on resource pages, column in lists, map |
+| Applications of several Argo CD installs | no                   | yes (fleet view)                               |
+| Who changed a field outside Git          | no                   | yes (managed fields)                           |
+| Diff against Git                         | yes                  | no: needs argocd-server's repo server          |
 
 ## Install
 
@@ -119,7 +136,7 @@ initContainers:
       - sh
       - -c
       - >
-        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.2.0/headlamp-argocd-plugin-0.2.0.tar.gz
+        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.3.0/headlamp-argocd-plugin-0.3.0.tar.gz
         | tar xz -C /headlamp/plugins
     volumeMounts:
       - name: plugins-dir
@@ -157,8 +174,9 @@ The user needs `get`, `list` and `watch` on `applications`, `applicationsets` an
 statefulsets, daemonsets, services, persistentvolumeclaims and events, `get` on `pods/log` for
 logs and `list` on `pods.metrics.k8s.io` for CPU / memory. Lists the user may not read are simply
 left out. Actions need `patch` (sync,
-refresh, auto-sync), `create` (new application) and `delete` on `applications`. Buttons are
-hidden when the user lacks the permission.
+refresh, auto-sync, rollback), `create` (new application) and `delete` on `applications`;
+**Restart** needs `patch` on the workload. Buttons are hidden when the user lacks the permission.
+For applications that deploy to another cluster, the same read permissions are needed there.
 
 ## Development
 

@@ -4,7 +4,7 @@
  * history, events and the manifest.
  */
 import { Icon } from '@iconify/react';
-import { Router } from '@kinvolk/headlamp-plugin/lib';
+import { K8s, Router, Utils } from '@kinvolk/headlamp-plugin/lib';
 import {
   DateLabel,
   EditButton,
@@ -33,10 +33,10 @@ import React from 'react';
 import { Link as RouterLink, useHistory, useLocation, useParams } from 'react-router-dom';
 import {
   commitURL,
-  deploysHere,
   destinationLabel,
   historyRevision,
   isAutoSync,
+  isOperationRunning,
   owningAppSet,
   retryPatch,
   shortRepo,
@@ -44,21 +44,28 @@ import {
   sourceLabel,
   sourcesOf,
 } from '../model/app';
+import { destinationCluster, KnownCluster } from '../model/destination';
+import { trackingApp } from '../model/tracking';
 import { buildTree, Tree, TreeNode } from '../model/tree';
 import { ApplicationJson, HistoryEntry, SyncResultResource } from '../model/types';
 import { age } from '../model/units';
 import { Application, ROUTES } from '../resources';
-import { AppActions, SyncDialog } from './Actions';
+import { AppActions, RollbackDialog } from './Actions';
 import {
+  appURL,
   HealthBadge,
   isNotFound,
   KindChip,
   Mono,
+  NotInstalled,
   ResourceLink,
   SyncBadge,
+  SyncWindowNote,
+  TargetClusterContext,
   useApplications,
   useAppPermission,
   useLiveObjects,
+  useSyncWindows,
 } from './common';
 import { PodsTab } from './Pods';
 import { ResourceTree } from './ResourceTree';
@@ -104,7 +111,7 @@ function RepoLink({ url }: { url?: string }) {
   );
 }
 
-function Summary({ app }: { app: ApplicationJson }) {
+function Summary({ app, parent }: { app: ApplicationJson; parent?: Application }) {
   const sources = sourcesOf(app.spec);
   const op = app.status?.operationState;
   const owner = owningAppSet(app);
@@ -155,6 +162,17 @@ function Summary({ app }: { app: ApplicationJson }) {
                 })}
               >
                 {owner}
+              </MuiLink>
+            </Typography>
+          )}
+          {parent && (
+            <Typography variant="body2" color="text.secondary">
+              part of{' '}
+              <MuiLink
+                component={RouterLink}
+                to={appURL(parent.metadata.name, parent.metadata.namespace, parent.cluster)}
+              >
+                {parent.metadata.name}
               </MuiLink>
             </Typography>
           )}
@@ -471,7 +489,8 @@ function LastSyncResult({ app }: { app: ApplicationJson }) {
 
 function HistoryTab({ item }: { item: Application }) {
   const app = item.jsonData as ApplicationJson;
-  const [redeploy, setRedeploy] = React.useState<string | null>(null);
+  const [rollback, setRollback] = React.useState<HistoryEntry | null>(null);
+  const canPatch = useAppPermission(item, 'patch');
   const history = [...(app.status?.history || [])].reverse();
   const auto = isAutoSync(app);
   const current = app.status?.sync?.revision;
@@ -528,23 +547,25 @@ function HistoryTab({ item }: { item: Application }) {
             {
               label: '',
               getter: (h: HistoryEntry) => {
+                if (!canPatch) return null;
                 const rev = historyRevision(h);
-                const multi = (h.revisions || []).length > 1;
                 const reason = auto
                   ? 'Turn off automated sync first, or Argo CD returns to the target revision right away.'
-                  : multi
-                  ? 'Multi-source revisions cannot be redeployed from here.'
+                  : isOperationRunning(app)
+                  ? 'An operation is running; wait for it to finish.'
+                  : h === history[0]
+                  ? 'This is the latest deployment.'
                   : '';
                 return (
-                  <Tooltip title={reason || `Sync to ${shortRevision(rev)}`}>
+                  <Tooltip title={reason || `Roll back to ${shortRevision(rev)}`}>
                     <span>
                       <Button
                         size="small"
                         startIcon={<Icon icon="mdi:undo-variant" />}
                         disabled={!!reason || !rev}
-                        onClick={() => setRedeploy(rev)}
+                        onClick={() => setRollback(h)}
                       >
-                        Redeploy
+                        Roll back
                       </Button>
                     </span>
                   </Tooltip>
@@ -554,7 +575,9 @@ function HistoryTab({ item }: { item: Application }) {
           ]}
         />
       </SectionBox>
-      {redeploy && <SyncDialog item={item} revision={redeploy} onClose={() => setRedeploy(null)} />}
+      {rollback && (
+        <RollbackDialog item={item} entry={rollback} onClose={() => setRollback(null)} />
+      )}
     </>
   );
 }
@@ -602,8 +625,8 @@ function ManifestTab({ item }: { item: Application }) {
   );
 }
 
-const REMOTE_NOTE =
-  'This application deploys to another cluster, so the tree shows the objects Argo CD tracks but not their pods. Add that cluster to Headlamp to inspect them there.';
+const remoteNote = (wanted: string) =>
+  `This application deploys to "${wanted}", which matches no cluster in Headlamp (by name or API server URL), so the tree shows the objects Argo CD tracks but not their live state or pods. Add that cluster to Headlamp under the same name to inspect them here.`;
 
 export function AppDetail() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
@@ -621,7 +644,22 @@ export function AppDetail() {
   const tab: TabId = TABS.includes(tabFromHash) ? tabFromHash : 'tree';
   const selectTab = (t: TabId) => history.replace({ ...location, hash: `#${t}` });
 
-  const local = deploysHere(app?.spec?.destination);
+  // Live objects come from the destination cluster when Headlamp knows it, which may not be the
+  // cluster the Application itself lives on.
+  const clustersConf = K8s.useClustersConf();
+  const known = React.useMemo<KnownCluster[]>(
+    () =>
+      Object.values(clustersConf || {}).map(c => ({
+        name: c.name,
+        server: typeof c.server === 'string' ? c.server : undefined,
+      })),
+    [clustersConf]
+  );
+  const viewed = Utils.getCluster() || '';
+  const target = destinationCluster(app?.spec?.destination, item?.cluster || viewed, known);
+  const local = !!target.cluster;
+  const targetCluster = target.cluster || '';
+  const remote = remoteNote(target.wanted);
   const nsKey = (app?.status?.resources || [])
     .map(r => r.namespace)
     .filter(Boolean)
@@ -631,20 +669,43 @@ export function AppDetail() {
     () => (local && nsKey ? [...new Set(nsKey.split(','))] : []),
     [local, nsKey]
   );
-  const { loaders, live } = useLiveObjects(namespaces);
-  const tree = React.useMemo(
-    () => (app ? buildTree(app, local ? live : null) : null),
-    [app, live, local]
-  );
+  const { loaders, live } = useLiveObjects(namespaces, targetCluster);
+  const windows = useSyncWindows(item);
+  const tree = React.useMemo(() => {
+    if (!app) return null;
+    const t = buildTree(app, local ? live : null);
+    // App of apps: child Applications get their own health and sync, which Argo CD 3.x does
+    // not keep in the parent's resource list.
+    for (const n of t.nodes.values()) {
+      if (n.kind !== 'Application' || n.id === t.root) continue;
+      const child = (items || []).find(
+        i => i.metadata.name === n.name && (i.metadata.namespace || '') === (n.namespace || '')
+      )?.jsonData as ApplicationJson | undefined;
+      if (!child) continue;
+      n.health = child.status?.health?.status || n.health;
+      n.healthMessage = child.status?.health?.message || n.healthMessage;
+      n.sync = child.status?.sync?.status || n.sync;
+    }
+    return t;
+  }, [app, live, local, items]);
+  // The app of apps that deployed this one, when it is in the same list.
+  const parentName = app ? trackingApp(app.metadata) : undefined;
+  const parent =
+    parentName && parentName !== app?.metadata.name
+      ? (items || []).find(i => i.metadata.name === parentName)
+      : undefined;
 
-  if (error && !items) {
+  if (error && !items?.length) {
     return (
       <SectionBox title={name}>
-        <Alert severity={isNotFound(error) ? 'warning' : 'error'}>
-          {isNotFound(error)
-            ? 'Argo CD is not installed in this cluster.'
-            : `Could not load the application: ${(error as { message?: string }).message || error}`}
-        </Alert>
+        {isNotFound(error) ? (
+          <NotInstalled route={ROUTES.apps} />
+        ) : (
+          <Alert severity="error">
+            Could not load the application:{' '}
+            {(error as { message?: string }).message || String(error)}
+          </Alert>
+        )}
       </SectionBox>
     );
   }
@@ -721,67 +782,84 @@ export function AppDetail() {
         <AppActions item={item} />
       </Box>
       <OperationBanner item={item} />
+      <SyncWindowNote state={windows} />
       <Conditions app={app} />
-      <Summary app={app} />
-      <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
-        <Tabs
-          value={tab}
-          onChange={(_, v) => selectTab(v)}
-          variant="scrollable"
-          sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
-        >
-          <Tab
-            value="tree"
-            label="Tree"
-            icon={<Icon icon="mdi:sitemap-outline" />}
-            iconPosition="start"
-          />
-          <Tab
-            value="pods"
-            label={local ? `Pods (${podCount})` : 'Pods'}
-            icon={<Icon icon="mdi:cube-outline" />}
-            iconPosition="start"
-          />
-          <Tab
-            value="resources"
-            label={`Resources (${tracked.length})`}
-            icon={<Icon icon="mdi:format-list-bulleted" />}
-            iconPosition="start"
-          />
-          <Tab
-            value="history"
-            label="History"
-            icon={<Icon icon="mdi:history" />}
-            iconPosition="start"
-          />
-          <Tab
-            value="events"
-            label="Events"
-            icon={<Icon icon="mdi:calendar-text-outline" />}
-            iconPosition="start"
-          />
-          <Tab
-            value="manifest"
-            label="Manifest"
-            icon={<Icon icon="mdi:code-braces" />}
-            iconPosition="start"
-          />
-        </Tabs>
-        {loading && (tab === 'tree' || tab === 'pods' || tab === 'resources') && (
-          <LinearProgress sx={{ mb: 1 }} />
-        )}
-        {tab === 'tree' && <ResourceTree tree={tree} partial={local ? undefined : REMOTE_NOTE} />}
-        {tab === 'pods' &&
-          (local ? (
-            <PodsTab tree={tree} namespaces={namespaces} />
-          ) : (
-            <Alert severity="info">{REMOTE_NOTE}</Alert>
-          ))}
-        {tab === 'resources' && <ResourcesTab tree={tree} local={local} />}
-        {tab === 'history' && <HistoryTab item={item} />}
-        {tab === 'events' && <ObjectEventList object={item} />}
-        {tab === 'manifest' && <ManifestTab item={item} />}
-      </Paper>
+      <Summary app={app} parent={parent} />
+      <TargetClusterContext.Provider value={target.cluster}>
+        <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
+          {local && targetCluster !== viewed && (
+            <Alert severity="info" icon={<Icon icon="mdi:server-network" />} sx={{ mb: 1 }}>
+              Live objects, pods, logs and events come from cluster <strong>{targetCluster}</strong>
+              , where this application deploys.
+            </Alert>
+          )}
+          <Tabs
+            value={tab}
+            onChange={(_, v) => selectTab(v)}
+            variant="scrollable"
+            sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+          >
+            <Tab
+              value="tree"
+              label="Tree"
+              icon={<Icon icon="mdi:sitemap-outline" />}
+              iconPosition="start"
+            />
+            <Tab
+              value="pods"
+              label={local ? `Pods (${podCount})` : 'Pods'}
+              icon={<Icon icon="mdi:cube-outline" />}
+              iconPosition="start"
+            />
+            <Tab
+              value="resources"
+              label={`Resources (${tracked.length})`}
+              icon={<Icon icon="mdi:format-list-bulleted" />}
+              iconPosition="start"
+            />
+            <Tab
+              value="history"
+              label="History"
+              icon={<Icon icon="mdi:history" />}
+              iconPosition="start"
+            />
+            <Tab
+              value="events"
+              label="Events"
+              icon={<Icon icon="mdi:calendar-text-outline" />}
+              iconPosition="start"
+            />
+            <Tab
+              value="manifest"
+              label="Manifest"
+              icon={<Icon icon="mdi:code-braces" />}
+              iconPosition="start"
+            />
+          </Tabs>
+          {loading && (tab === 'tree' || tab === 'pods' || tab === 'resources') && (
+            <LinearProgress sx={{ mb: 1 }} />
+          )}
+          {tab === 'tree' && (
+            <ResourceTree
+              tree={tree}
+              appItem={item}
+              live={live}
+              home={{ cluster: item.cluster || viewed, namespace: app.metadata.namespace || '' }}
+              partial={local ? undefined : remote}
+            />
+          )}
+          {tab === 'pods' &&
+            (local ? (
+              <PodsTab tree={tree} namespaces={namespaces} />
+            ) : (
+              <Alert severity="info">{remote}</Alert>
+            ))}
+          {tab === 'resources' && <ResourcesTab tree={tree} local={local} />}
+          {tab === 'history' && <HistoryTab item={item} />}
+          {tab === 'events' && <ObjectEventList object={item} />}
+          {tab === 'manifest' && <ManifestTab item={item} />}
+        </Paper>
+      </TargetClusterContext.Provider>
     </Box>
   );
 }

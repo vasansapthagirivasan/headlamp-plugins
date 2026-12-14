@@ -50,10 +50,51 @@ export function formatMem(bytes: number): string {
 
 /** "3m", "5h", "2d" since an ISO timestamp. */
 export function age(iso?: string, now = Date.now()): string {
-  if (!iso) return '-';
-  const s = Math.max(0, Math.floor((now - Date.parse(iso)) / 1000));
+  const t = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(t)) return '-';
+  const s = Math.max(0, Math.floor((now - t) / 1000));
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
+}
+
+export interface Resources {
+  cpu: number;
+  mem: number;
+  cpuLimit: number;
+  memLimit: number;
+}
+
+/** Summed container requests and limits of pods (millicores, bytes). */
+export function podResources(
+  pods: Array<{
+    spec?: {
+      containers?: Array<{
+        resources?: {
+          requests?: { cpu?: string; memory?: string };
+          limits?: { cpu?: string; memory?: string };
+        };
+      }>;
+    };
+  }>
+): Resources {
+  const r: Resources = { cpu: 0, mem: 0, cpuLimit: 0, memLimit: 0 };
+  for (const p of pods)
+    for (const c of p.spec?.containers || []) {
+      r.cpu += cpuMillis(c.resources?.requests?.cpu);
+      r.mem += memBytes(c.resources?.requests?.memory);
+      r.cpuLimit += cpuMillis(c.resources?.limits?.cpu);
+      r.memLimit += memBytes(c.resources?.limits?.memory);
+    }
+  return r;
+}
+
+/** Right-sizing hint from usage against requests, or undefined when they fit. */
+export function sizingHint(used: number, requested: number): string | undefined {
+  if (!requested) return used ? 'no request set' : undefined;
+  const ratio = used / requested;
+  if (ratio > 1) return 'above request';
+  if (ratio < 0.2) return 'request may be oversized';
+  return undefined;
 }
