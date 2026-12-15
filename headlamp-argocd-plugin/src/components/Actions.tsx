@@ -17,13 +17,13 @@ import {
   DialogTitle,
   FormControlLabel,
   FormGroup,
+  IconButton,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
   Radio,
   RadioGroup,
-  Switch,
   TextField,
   Typography,
 } from '@mui/material';
@@ -45,7 +45,14 @@ import {
 } from '../model/app';
 import { ApplicationJson, HistoryEntry } from '../model/types';
 import { Application, ROUTES } from '../resources';
-import { KindChip, SyncBadge, SyncWindowNote, useAppPermission, useSyncWindows } from './common';
+import {
+  KindChip,
+  SyncBadge,
+  SyncWindowNote,
+  Toggle,
+  useAppPermission,
+  useSyncWindows,
+} from './common';
 
 function errorText(err: unknown): string {
   const e = err as { message?: string } | null;
@@ -394,7 +401,7 @@ function AutoSyncDialog({ item, onClose }: { item: Application; onClose: () => v
         )}
         <FormGroup>
           <FormControlLabel
-            control={<Switch checked={on} onChange={e => setOn(e.target.checked)} />}
+            control={<Toggle checked={on} onChange={e => setOn(e.target.checked)} />}
             label="Automated sync"
           />
           <FormControlLabel
@@ -520,6 +527,86 @@ function DeleteDialog({ item, onClose }: { item: Application; onClose: () => voi
 // ----- Toolbar -----
 
 type DialogKind = 'sync' | 'policy' | 'delete' | null;
+
+/**
+ * One ⋮ button with the application's actions, for table rows where buttons would take more
+ * room than the data. Hidden when the user may do none of them.
+ */
+export function AppActionsMenu({ item }: { item: Application }) {
+  const app = item.jsonData as ApplicationJson;
+  const run = useRun();
+  const [dialog, setDialog] = React.useState<DialogKind>(null);
+  const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
+  const canPatch = useAppPermission(item, 'patch');
+  const canDelete = useAppPermission(item, 'delete');
+  const name = app.metadata.name;
+  if (!canPatch && !canDelete) return null;
+  const pick = (f: () => void) => () => {
+    setAnchor(null);
+    f();
+  };
+  const refresh = (type: 'normal' | 'hard') =>
+    run(
+      () => item.patch(refreshPatch(type)),
+      `${type === 'hard' ? 'Hard refresh' : 'Refresh'} of ${name} requested`
+    );
+  return (
+    <Box onClick={e => e.stopPropagation()}>
+      <IconButton
+        size="small"
+        aria-label={`Actions for ${name}`}
+        onClick={e => setAnchor(e.currentTarget)}
+      >
+        <Icon icon="mdi:dots-vertical" />
+      </IconButton>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+        {canPatch && (
+          <MenuItem onClick={pick(() => setDialog('sync'))}>
+            <ListItemIcon>
+              <Icon icon="mdi:sync" />
+            </ListItemIcon>
+            <ListItemText primary="Sync…" />
+          </MenuItem>
+        )}
+        {canPatch && (
+          <MenuItem onClick={pick(() => refresh('normal'))}>
+            <ListItemIcon>
+              <Icon icon="mdi:refresh" />
+            </ListItemIcon>
+            <ListItemText primary="Refresh" secondary="Compare with Git again" />
+          </MenuItem>
+        )}
+        {canPatch && (
+          <MenuItem onClick={pick(() => refresh('hard'))}>
+            <ListItemIcon>
+              <Icon icon="mdi:refresh-circle" />
+            </ListItemIcon>
+            <ListItemText primary="Hard refresh" secondary="Also regenerate manifests" />
+          </MenuItem>
+        )}
+        {canPatch && (
+          <MenuItem onClick={pick(() => setDialog('policy'))}>
+            <ListItemIcon>
+              <Icon icon="mdi:cog-sync-outline" />
+            </ListItemIcon>
+            <ListItemText primary={`Auto-sync: ${isAutoSync(app) ? 'on' : 'off'}…`} />
+          </MenuItem>
+        )}
+        {canDelete && (
+          <MenuItem onClick={pick(() => setDialog('delete'))} sx={{ color: 'error.main' }}>
+            <ListItemIcon sx={{ color: 'error.main' }}>
+              <Icon icon="mdi:delete-outline" />
+            </ListItemIcon>
+            <ListItemText primary="Delete…" />
+          </MenuItem>
+        )}
+      </Menu>
+      {dialog === 'sync' && <SyncDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'policy' && <AutoSyncDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteDialog item={item} onClose={() => setDialog(null)} />}
+    </Box>
+  );
+}
 
 export function AppActions({ item, compact }: { item: Application; compact?: boolean }) {
   const app = item.jsonData as ApplicationJson;

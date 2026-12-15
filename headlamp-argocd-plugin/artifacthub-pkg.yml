@@ -4,7 +4,7 @@ version: 0.3.0
 name: headlamp-argocd-plugin
 displayName: Argo CD
 createdAt: "2026-12-14T15:11:37Z"
-description: 'Argo CD for Headlamp: application dashboard, live resource tree down to pods, multi-cluster, pod logs and usage, sync / rollback / restart, field-change history, Argo CD column and map source, ApplicationSets and projects — straight from the Kubernetes API, no argocd-server needed'
+description: 'Argo CD for Headlamp: application dashboard, live resource tree down to pods, traffic view, multi-cluster, pod logs and usage, sync / rollback / restart, releases with versions and release notes, a live HelmRelease inventory, ApplicationSets and projects — straight from the Kubernetes API, no argocd-server needed'
 license: Apache-2.0
 category: integration-delivery
 homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-argocd-plugin
@@ -16,6 +16,8 @@ keywords:
   - argo-cd
   - gitops
   - applicationset
+  - helmrelease
+  - inventory
 provider:
   name: Sapthagirivasan Ganessane
 links:

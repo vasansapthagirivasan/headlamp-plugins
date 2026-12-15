@@ -195,6 +195,24 @@ describe('filters in the URL', () => {
     expect(queryToFilter(q)).toEqual(f);
     expect(filterToQuery({})).toBe('');
   });
+  it('searches images, resource names and status words', () => {
+    const a = app('shop', 'Degraded', 'OutOfSync', {
+      status: {
+        health: { status: 'Degraded' },
+        sync: { status: 'OutOfSync' },
+        summary: { images: ['registry.example/team/web-cache:1.4.0'] },
+        resources: [{ kind: 'Deployment', name: 'shop-worker-deployment' }],
+      },
+    });
+    const search = (q: string) => matchesFilter(a, { search: q });
+    expect(search('web-cache')).toBe(true);
+    expect(search('shop worker')).toBe(true);
+    expect(search('DEGRADED')).toBe(true);
+    expect(search('outofsync')).toBe(true);
+    // A status word matches whole: "sync" is not every application.
+    expect(search('sync')).toBe(false);
+    expect(search('worker billing')).toBe(false);
+  });
   it('filters by cluster, namespace and state', () => {
     const failed = app('f', 'Healthy', 'Synced', {
       spec: { destination: { name: 'prod', namespace: 'web' } },

@@ -16,14 +16,14 @@ import {
   IconButton,
   InputAdornment,
   MenuItem,
-  Switch,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
 import React from 'react';
+import { containerNotStarted } from '../model/tree';
 import { PodJson } from '../model/types';
-import { useTargetCluster } from './common';
+import { Toggle, useTargetCluster } from './common';
 
 const TAILS = [100, 500, 1000, 5000];
 
@@ -60,12 +60,24 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
   const [onlyMatches, setOnlyMatches] = React.useState(false);
   const [lines, setLines] = React.useState<string[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const bottom = React.useRef<HTMLDivElement>(null);
   const box = React.useRef<HTMLDivElement>(null);
+  // Following: stay at the newest line until the reader scrolls up. `own` remembers where the
+  // viewer itself scrolled to, so the scroll event that follows (which arrives after more lines
+  // may have been added) is not mistaken for the reader scrolling away.
   const stick = React.useRef(true);
+  const own = React.useRef<number | null>(null);
+  const toBottom = React.useCallback(() => {
+    const el = box.current;
+    if (!el || !stick.current) return;
+    el.scrollTop = el.scrollHeight;
+    own.current = el.scrollTop;
+  }, []);
+
+  // A container that never ran has no logs; asking for them only ends in a broken stream.
+  const notStarted = previous ? undefined : containerNotStarted(pod, container);
 
   React.useEffect(() => {
-    if (!container) return;
+    if (!container || notStarted) return;
     setLines(null);
     setError(null);
     let cancel: (() => void) | undefined;
@@ -92,11 +104,26 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
       setError((err as Error).message || String(err));
     }
     return () => cancel?.();
-  }, [cluster, pod.metadata.name, pod.metadata.namespace, container, tail, previous, follow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    cluster,
+    pod.metadata.name,
+    pod.metadata.namespace,
+    container,
+    tail,
+    previous,
+    follow,
+    notStarted,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  React.useLayoutEffect(toBottom, [lines, error, toBottom]);
+  // A message above the log, or a resized dialog, changes the box's height.
   React.useEffect(() => {
-    if (stick.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [lines]);
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(toBottom);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [toBottom]);
 
   const shown = React.useMemo(() => {
     const all = lines || [];
@@ -175,7 +202,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
           />
           <FormControlLabel
             control={
-              <Switch
+              <Toggle
                 size="small"
                 checked={onlyMatches}
                 onChange={e => setOnlyMatches(e.target.checked)}
@@ -185,7 +212,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
           />
           <FormControlLabel
             control={
-              <Switch size="small" checked={follow} onChange={e => setFollow(e.target.checked)} />
+              <Toggle size="small" checked={follow} onChange={e => setFollow(e.target.checked)} />
             }
             label="Follow"
             disabled={previous}
@@ -193,7 +220,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
           <Tooltip title="Logs of the previous run of the container, e.g. before a crash">
             <FormControlLabel
               control={
-                <Switch
+                <Toggle
                   size="small"
                   checked={previous}
                   onChange={e => setPrevious(e.target.checked)}
@@ -204,7 +231,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
           </Tooltip>
           <FormControlLabel
             control={
-              <Switch size="small" checked={wrap} onChange={e => setWrap(e.target.checked)} />
+              <Toggle size="small" checked={wrap} onChange={e => setWrap(e.target.checked)} />
             }
             label="Wrap"
           />
@@ -218,12 +245,24 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
             Download
           </Button>
         </Box>
-        {error && <Alert severity="warning">{error}</Alert>}
+        {notStarted ? (
+          <Alert severity="info">
+            Container <strong>{container}</strong> has not started yet ({notStarted}), so it has no
+            logs. The pod's events say why.
+          </Alert>
+        ) : (
+          error && <Alert severity="warning">{error}</Alert>
+        )}
         <Box
           ref={box}
           onScroll={() => {
             const el = box.current;
-            if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            if (!el) return;
+            if (own.current !== null && Math.abs(el.scrollTop - own.current) < 2) {
+              own.current = null;
+              return;
+            }
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
           }}
           sx={{
             flex: 1,
@@ -240,7 +279,7 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
             '& mark': { bgcolor: '#f4c030', color: '#000' },
           }}
         >
-          {lines === null && !error && <span>Loading logs…</span>}
+          {lines === null && !error && !notStarted && <span>Loading logs…</span>}
           {lines !== null && shown.length === 0 && (
             <span style={{ opacity: 0.6 }}>
               {search && onlyMatches ? 'No matching lines.' : 'No logs.'}
@@ -249,7 +288,6 @@ export function LogsDialog({ pod, onClose }: { pod: PodJson; onClose: () => void
           {shown.map((l, i) => (
             <div key={i}>{highlight(l, search)}</div>
           ))}
-          <div ref={bottom} />
         </Box>
       </DialogContent>
     </Dialog>

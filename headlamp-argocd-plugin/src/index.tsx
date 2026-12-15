@@ -1,7 +1,6 @@
 import './common/icons';
 import { Icon } from '@iconify/react';
 import {
-  ConfigStore,
   registerDetailsViewSectionsProcessor,
   registerKindIcon,
   registerMapSource,
@@ -11,7 +10,7 @@ import {
   registerSidebarEntry,
   Router,
 } from '@kinvolk/headlamp-plugin/lib';
-import { FormControlLabel, Switch } from '@mui/material';
+import { Box, FormControlLabel, Switch, TextField } from '@mui/material';
 import React from 'react';
 import { useHistory } from 'react-router-dom';
 import { AppDetail } from './components/AppDetail';
@@ -20,9 +19,15 @@ import { AppSetDetail, AppSetList } from './components/AppSets';
 import { ArgoAppCell, ManagedByArgo } from './components/ManagedBy';
 import { argoMapSource } from './components/MapSource';
 import { ProjectDetail, ProjectList } from './components/Projects';
+import { ReleaseList } from './components/Releases';
 import { ResourceList } from './components/Resources';
+import { InventoryPage } from './inventory/components/InventoryPage';
+import { InventorySettings } from './inventory/SettingsSection';
+import { GIT_PRODUCTS, parseGitHostRules } from './model/git';
+import { DEFAULT_CLIENT_FROM, DEFAULT_SOFTWARE_FROM } from './model/releases';
 import { trackingApp } from './model/tracking';
 import { BASE, PLUGIN, ROUTES } from './resources';
+import { Settings, settings, updateSettings } from './settings';
 
 registerSidebarEntry({
   parent: null,
@@ -78,6 +83,20 @@ const pages: Array<{
     path: '/resources',
     component: ResourceList,
     sidebar: ROUTES.resources,
+  },
+  {
+    route: ROUTES.releases,
+    label: 'Releases',
+    path: '/releases',
+    component: ReleaseList,
+    sidebar: ROUTES.releases,
+  },
+  {
+    route: ROUTES.inventory,
+    label: 'Release inventory',
+    path: '/release-inventory',
+    component: InventoryPage,
+    sidebar: ROUTES.inventory,
   },
   {
     route: ROUTES.project,
@@ -137,29 +156,67 @@ registerRoute({
 
 // ----- Settings (per user, in this browser) -----
 
-interface Settings {
-  /** "Argo CD" column in Headlamp's resource lists. */
-  listColumn?: boolean;
-}
-const store = new ConfigStore<Settings>('headlamp-argocd-plugin');
-const settings = (): Settings => ({ listColumn: true, ...(store.get() || {}) });
+const GIT_HOSTS_HELP =
+  'Commit and compare links work on their own for GitHub, GitLab, Bitbucket, Azure DevOps, ' +
+  'Gitea/Forgejo, Gerrit and SourceHut when the host name says so. For a self-hosted server ' +
+  'with another name, add one line per host: "git.example.com = gitlab" (products: ' +
+  `${GIT_PRODUCTS.join(', ')}), or link templates: ` +
+  '"git.example.com = {web}/commit/{sha} ; {web}/compare/{from}...{to}".';
+
+const PLACES_HELP =
+  'Comma-separated, first match wins: label:<key>, annotation:<key>, values:<path in the Helm ' +
+  'values>, or a bare label key.';
 
 function SettingsPanel() {
   const [value, setValue] = React.useState(settings);
+  const [gitErrors, setGitErrors] = React.useState<string[]>(
+    () => parseGitHostRules(settings().gitHosts).errors
+  );
   const set = (p: Settings) => {
-    store.update(p);
+    setGitErrors(updateSettings(p));
     setValue(settings());
   };
   return (
-    <FormControlLabel
-      control={
-        <Switch
-          checked={!!value.listColumn}
-          onChange={e => set({ listColumn: e.target.checked })}
-        />
-      }
-      label="Show an Argo CD column (managing application, health, sync) in resource lists"
-    />
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 760 }}>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={!!value.listColumn}
+            onChange={e => set({ listColumn: e.target.checked })}
+          />
+        }
+        label="Show an Argo CD column (managing application, health, sync) in resource lists"
+      />
+      <TextField
+        label="Git hosts (for commit and compare links)"
+        multiline
+        minRows={2}
+        value={value.gitHosts || ''}
+        onChange={e => set({ gitHosts: e.target.value })}
+        placeholder="git.example.com = gitlab"
+        helperText={gitErrors.length ? gitErrors.join(' · ') : GIT_HOSTS_HELP}
+        error={gitErrors.length > 0}
+      />
+      <TextField
+        label="Releases: software name from"
+        value={value.softwareFrom || ''}
+        onChange={e => set({ softwareFrom: e.target.value })}
+        placeholder={DEFAULT_SOFTWARE_FROM.join(', ')}
+        helperText={`${PLACES_HELP} Empty: ${DEFAULT_SOFTWARE_FROM.join(
+          ', '
+        )}; then the chart or repository name.`}
+      />
+      <TextField
+        label="Releases: client name from"
+        value={value.clientFrom || ''}
+        onChange={e => set({ clientFrom: e.target.value })}
+        placeholder={DEFAULT_CLIENT_FROM.join(', ')}
+        helperText={`${PLACES_HELP} Empty: ${DEFAULT_CLIENT_FROM.join(
+          ', '
+        )}. The Client column shows when any application has one.`}
+      />
+      <InventorySettings value={value} set={set} />
+    </Box>
   );
 }
 registerPluginSettings('headlamp-argocd-plugin', SettingsPanel, false);

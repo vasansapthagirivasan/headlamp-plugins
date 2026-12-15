@@ -62,6 +62,34 @@ It talks only to the **Kubernetes API** with your own Headlamp permissions. It d
   cluster and out-of-sync / to-prune filters. **Show pods** adds the pods of each application,
   read live from its cluster, with an _Unhealthy pods_ filter.
 
+**Releases page**
+
+- What version each application runs in this cluster, the version it replaced, when and how it
+  was deployed, and the application's release notes link for that version, with **compare**
+  links between the previous and the current commit for GitHub, GitLab, Bitbucket, Azure DevOps,
+  Gitea, Gerrit, SourceHut and cgit (self-hosted servers can be named in the settings).
+- Software and client columns read from labels, annotations or Helm values; filters for
+  namespace, software, client and "changed in the last 24 h / 7 / 30 days"; a panel per
+  application with its release history, the versions per workload and container, and its pods.
+
+**Release inventory page**
+
+- Every **HelmRelease** (`helm.toolkit.fluxcd.io`) in the cluster with its software, client,
+  instance, chart and app version, the main container image, the previous version and when it
+  was deployed, joined to the Deployments, StatefulSets and DaemonSets it created.
+- **Running** says whether the workloads are really up (`Ready n/m`, `Progressing`,
+  `No workload`, `No permission`, `Unknown`), separately from the release controller's
+  **Status** (Healthy, Progressing, Failed, Suspended).
+- **Runtime only** (on by default) hides releases that only create configuration (ConfigMaps,
+  Secrets, RBAC); the footer counts them and calls out failing ones.
+- Light on the API server: one namespace at a time by default (the first visit opens the one
+  with the most releases), and only the workload lists the releases name, in Kubernetes Table
+  format. A namespace costs 3 to 5 small calls; answers are reused for 45 seconds and the footer
+  shows the calls of the last load. Pods are only read for the release whose panel is open.
+- Software rules in the plugin settings name a software by chart, label, annotation or release
+  name, and say where its client and instance are read from (`label:`, `annotation:`,
+  `values:` of the inline values only).
+
 **Everywhere else in Headlamp**
 
 - Resource pages of objects deployed by Argo CD show a **"Managed by Argo CD application X"**
@@ -136,7 +164,7 @@ initContainers:
       - sh
       - -c
       - >
-        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.3.0/headlamp-argocd-plugin-0.3.0.tar.gz
+        wget -qO- https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/argocd-v0.4.0/headlamp-argocd-plugin-0.4.0.tar.gz
         | tar xz -C /headlamp/plugins
     volumeMounts:
       - name: plugins-dir
@@ -177,6 +205,9 @@ left out. Actions need `patch` (sync,
 refresh, auto-sync, rollback), `create` (new application) and `delete` on `applications`;
 **Restart** needs `patch` on the workload. Buttons are hidden when the user lacks the permission.
 For applications that deploy to another cluster, the same read permissions are needed there.
+The Release inventory page needs `list` on `helmreleases.helm.toolkit.fluxcd.io` and on
+deployments, statefulsets and daemonsets in the namespaces shown; its row panel needs `get` on
+those and `list` on pods. Namespaces the user may not read are reported as a partial view.
 
 ## Development
 
@@ -189,7 +220,8 @@ npm run package    # headlamp-argocd-plugin-<version>.tar.gz
 ```
 
 The logic is pure TypeScript in `src/model/` (status, filters, patches, tree building and
-layout) and is unit tested. `src/components/` holds the React views.
+layout) and is unit tested. `src/components/` holds the React views. The Release inventory
+lives in `src/inventory/` (its model, API calls and views).
 
 Releasing: bump `version` in `package.json`, commit, then push a tag `argocd-v<version>`. The release
 workflow runs the checks and attaches the tarball and its checksum to a GitHub release.

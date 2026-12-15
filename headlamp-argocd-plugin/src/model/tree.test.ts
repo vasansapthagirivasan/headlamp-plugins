@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTree,
+  containerNotStarted,
   filterTree,
   isProblem,
   layoutTree,
@@ -172,8 +173,57 @@ describe('recentCrash', () => {
     expect(recentCrash(pod('2026-01-01T11:57:00Z'), now)).toBe('Error');
     expect(podHealth(pod('2026-01-01T11:57:00Z'), now)).toBe('Degraded');
   });
-  it('forgets old crashes and clean exits', () => {
+  it('forgets old crashes, and a clean exit before it repeats', () => {
     expect(podHealth(pod('2026-01-01T10:00:00Z'), now)).toBe('Healthy');
-    expect(podHealth(pod('2026-01-01T11:59:00Z', 'Completed', 0), now)).toBe('Healthy');
+    const once = pod('2026-01-01T11:59:00Z', 'Completed', 0);
+    once.status.containerStatuses[0].restartCount = 1;
+    expect(podHealth(once, now)).toBe('Healthy');
+  });
+  it('counts a container that keeps exiting cleanly as a restart loop', () => {
+    expect(recentCrash(pod('2026-01-01T11:59:00Z', 'Completed', 0), now)).toBe('exit code 0');
+    expect(podHealth(pod('2026-01-01T11:59:00Z', 'Completed', 0), now)).toBe('Degraded');
+  });
+});
+
+describe('containerNotStarted', () => {
+  const base = (status: object) =>
+    ({ metadata: { name: 'p' }, spec: { containers: [{ name: 'c' }] }, status } as never);
+  it('explains a container that never ran', () => {
+    expect(
+      containerNotStarted(
+        base({
+          phase: 'Pending',
+          containerStatuses: [
+            {
+              name: 'c',
+              restartCount: 0,
+              state: { waiting: { reason: 'ImagePullBackOff', message: 'Back-off pulling image' } },
+            },
+          ],
+        }),
+        'c'
+      )
+    ).toBe('ImagePullBackOff: Back-off pulling image');
+    expect(containerNotStarted(base({ phase: 'Pending' }), 'c')).toBe('the pod is pending');
+  });
+  it('is undefined once the container has run', () => {
+    const crashed = base({
+      phase: 'Running',
+      containerStatuses: [
+        {
+          name: 'c',
+          restartCount: 4,
+          state: { waiting: { reason: 'CrashLoopBackOff' } },
+          lastState: { terminated: { reason: 'Error', exitCode: 1 } },
+        },
+      ],
+    });
+    expect(containerNotStarted(crashed, 'c')).toBeUndefined();
+    expect(
+      containerNotStarted(
+        base({ phase: 'Running', containerStatuses: [{ name: 'c', state: { running: {} } }] }),
+        'c'
+      )
+    ).toBeUndefined();
   });
 });

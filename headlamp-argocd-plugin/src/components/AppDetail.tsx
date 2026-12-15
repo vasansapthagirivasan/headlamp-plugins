@@ -34,25 +34,39 @@ import { Link as RouterLink, useHistory, useLocation, useParams } from 'react-ro
 import {
   commitURL,
   destinationLabel,
+  healthOf,
   historyRevision,
   isAutoSync,
   isOperationRunning,
   owningAppSet,
   retryPatch,
-  shortRepo,
   shortRevision,
   sourceLabel,
   sourcesOf,
 } from '../model/app';
 import { destinationCluster, KnownCluster } from '../model/destination';
+import {
+  appIssues,
+  imageShort,
+  lastChange,
+  Problem,
+  repoName,
+  resultPhase,
+  sourceShort,
+} from '../model/display';
+import { httpsOf, repoWebURL } from '../model/git';
 import { trackingApp } from '../model/tracking';
 import { buildTree, Tree, TreeNode } from '../model/tree';
 import { ApplicationJson, HistoryEntry, SyncResultResource } from '../model/types';
 import { age } from '../model/units';
+import { shortName } from '../model/view';
 import { Application, ROUTES } from '../resources';
 import { AppActions, RollbackDialog } from './Actions';
+import { LastChangeCell } from './AppCells';
+import { ResourceWarnings } from './AppEvents';
 import {
   appURL,
+  errorText,
   HealthBadge,
   isNotFound,
   KindChip,
@@ -66,6 +80,7 @@ import {
   useAppPermission,
   useLiveObjects,
   useSyncWindows,
+  warningText,
 } from './common';
 import { PodsTab } from './Pods';
 import { ResourceTree } from './ResourceTree';
@@ -73,17 +88,96 @@ import { ResourceTree } from './ResourceTree';
 const TABS = ['tree', 'pods', 'resources', 'history', 'events', 'manifest'] as const;
 type TabId = (typeof TABS)[number];
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+/** One group of the summary: a small icon and name over a few one-line rows. */
+function Group({
+  icon,
+  title,
+  wide,
+  children,
+}: {
+  icon: string;
+  title: string;
+  /** Takes two columns until the five groups fit in one row. */
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ textTransform: 'uppercase', letterSpacing: 0.5 }}
+    <Box
+      component="section"
+      aria-label={title}
+      sx={{
+        minWidth: 0,
+        px: 2,
+        borderLeft: 1,
+        borderColor: 'divider',
+        ...(wide && {
+          [ABOVE.two]: { gridColumn: 'span 2' },
+          [ABOVE.five]: { gridColumn: 'auto' },
+        }),
+      }}
+    >
+      <Box
+        sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5, color: 'text.secondary' }}
       >
-        {label}
-      </Typography>
-      <Box sx={{ mt: 0.25, wordBreak: 'break-word' }}>{children}</Box>
+        <Icon icon={icon} width={15} />
+        <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, lineHeight: 1.6 }}>
+          {title}
+        </Typography>
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+/** Text cut to the width it has, in full on hover. */
+function Cut({
+  title,
+  muted,
+  children,
+}: {
+  title?: string;
+  muted?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Box
+      component="span"
+      title={title}
+      sx={{
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        color: muted ? 'text.secondary' : undefined,
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
+/** A row of a summary group: an optional label, then its value on one line. */
+function Line({ label, children }: { label?: string; children: React.ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 0.75,
+        minHeight: 24,
+        minWidth: 0,
+        fontSize: '0.82rem',
+      }}
+    >
+      {label && (
+        <Typography
+          component="span"
+          sx={{ fontSize: '0.75rem', color: 'text.secondary', width: 74, flexShrink: 0 }}
+        >
+          {label}
+        </Typography>
+      )}
+      {children}
     </Box>
   );
 }
@@ -101,154 +195,425 @@ function RevisionLink({ repoURL, revision }: { repoURL?: string; revision?: stri
 }
 
 function RepoLink({ url }: { url?: string }) {
-  const https = url?.replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '');
-  return https && /^https:\/\//.test(https) ? (
-    <MuiLink href={https} target="_blank" rel="noopener noreferrer">
-      {shortRepo(url)}
+  // The product's web page for the repository (a Gerrit clone URL is not one), else its https form.
+  const https = url ? repoWebURL(url) || httpsOf(url) : undefined;
+  return https ? (
+    <MuiLink href={https} target="_blank" rel="noopener noreferrer" title={url}>
+      {repoName(url)}
     </MuiLink>
   ) : (
-    <span>{shortRepo(url)}</span>
+    <span title={url}>{repoName(url)}</span>
   );
 }
 
-function Summary({ app, parent }: { app: ApplicationJson; parent?: Application }) {
+/** Why the application is not healthy: its deepest unhealthy objects, each opening in the tree. */
+function ProblemsBanner({
+  app,
+  problems,
+  onOpen,
+}: {
+  app: ApplicationJson;
+  problems: Problem[];
+  onOpen: (nodeId: string) => void;
+}) {
+  if (!problems.length) return null;
+  const healthy = healthOf(app) === 'Healthy';
+  const severity = problems.some(p => p.node.health === 'Degraded') ? 'error' : 'warning';
+  return (
+    <Alert severity={severity} sx={{ mb: 2 }}>
+      <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+        {healthy
+          ? `${app.metadata.name} is healthy for Argo CD, but has things to look at`
+          : `Why ${app.metadata.name} is ${healthOf(app).toLowerCase()}`}
+      </Typography>
+      {problems.slice(0, 5).map(p => (
+        <Box
+          key={p.node.id}
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            // One part per line on a phone, left-aligned; side by side where there is room.
+            flexDirection: { xs: 'column', sm: 'row' },
+            alignItems: 'flex-start',
+            columnGap: 0.75,
+            mb: { xs: 0.75, sm: 0 },
+          }}
+        >
+          <MuiLink
+            component="button"
+            variant="body2"
+            onClick={() => onOpen(p.node.id)}
+            sx={{ textAlign: 'left' }}
+          >
+            {p.node.kind} {shortName(p.node.name, [app.metadata.name], 48)}
+          </MuiLink>
+          {p.owner && (
+            <Typography variant="body2" color="text.secondary">
+              of {p.owner.kind} {shortName(p.owner.name, [app.metadata.name], 40)}
+            </Typography>
+          )}
+          <Typography variant="body2">
+            — {p.reason}
+            {p.since ? ` (${age(p.since)} old)` : ''}
+          </Typography>
+        </Box>
+      ))}
+      {problems.length > 5 && (
+        <Typography variant="caption">
+          +{problems.length - 5} more in the tree (Problems only)
+        </Typography>
+      )}
+    </Alert>
+  );
+}
+
+const MAX_IMAGES = 3;
+
+/**
+ * The summary in one line (source, destination, project, sync policy, synced commits), for when
+ * the side panel leaves the page little room. Everything is one click away.
+ */
+function SummaryBar({ app, onExpand }: { app: ApplicationJson; onExpand: () => void }) {
+  const sources = sourcesOf(app.spec);
+  const dest = app.spec?.destination;
+  const automated = app.spec?.syncPolicy?.automated;
+  const revisions = app.status?.sync?.revisions?.length
+    ? app.status.sync.revisions
+    : app.status?.sync?.revision
+    ? [app.status.sync.revision]
+    : [];
+  const first = sources[0];
+  const items: Array<{ icon: string; text: string; title?: string }> = [
+    ...(first
+      ? [
+          {
+            icon: 'mdi:source-branch',
+            text: `${sourceShort(first)}${sources.length > 1 ? ` +${sources.length - 1}` : ''}`,
+            title: sources.map(s => `${s.repoURL || ''}\n${sourceLabel(s)}`).join('\n\n'),
+          },
+        ]
+      : []),
+    {
+      icon: 'mdi:target',
+      text: destinationLabel(dest),
+      title: dest?.server || dest?.name,
+    },
+    { icon: 'mdi:folder-cog-outline', text: app.spec?.project || 'default' },
+    {
+      icon: 'mdi:sync',
+      text: automated
+        ? ['Automated', automated.prune && 'prune', automated.selfHeal && 'self-heal']
+            .filter(Boolean)
+            .join(' · ')
+        : 'Manual',
+    },
+    ...(revisions.length
+      ? [{ icon: 'mdi:source-commit', text: revisions.map(shortRevision).join(', ') }]
+      : []),
+  ];
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        px: 2,
+        py: 0.5,
+        mb: 1.5,
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        columnGap: 2.5,
+      }}
+    >
+      {items.map(i => (
+        <Box
+          key={i.icon}
+          title={i.title}
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.5,
+            minWidth: 0,
+            maxWidth: '100%',
+            fontSize: '0.82rem',
+            height: 28,
+          }}
+        >
+          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+            <Icon icon={i.icon} width={15} />
+          </Box>
+          <Cut>{i.text}</Cut>
+        </Box>
+      ))}
+      <Box sx={{ flex: 1 }} />
+      <Button
+        size="small"
+        color="inherit"
+        onClick={onExpand}
+        endIcon={<Icon icon="mdi:chevron-down" />}
+        sx={{ color: 'text.secondary' }}
+      >
+        Details
+      </Button>
+    </Paper>
+  );
+}
+
+/** Summary layouts by the width of the panel itself, whatever the window and sidebar. */
+const ABOVE = {
+  two: '@container (min-width: 640px)',
+  three: '@container (min-width: 1000px)',
+  five: '@container (min-width: 1350px)',
+};
+
+/**
+ * Where the app comes from and goes, how it syncs, its last sync and its links and images, as
+ * five groups side by side on wide screens. Long repository paths, options, links and image
+ * names stay on one line, in full on hover; more than a few images open on request.
+ */
+function Summary({
+  app,
+  parent,
+  compact,
+}: {
+  app: ApplicationJson;
+  parent?: Application;
+  /** One line while the side panel is open; the full summary on request. */
+  compact?: boolean;
+}) {
+  const [allImages, setAllImages] = React.useState(false);
+  const [expanded, setExpanded] = React.useState(false);
   const sources = sourcesOf(app.spec);
   const op = app.status?.operationState;
   const owner = owningAppSet(app);
-  const automated = app.spec?.syncPolicy?.automated;
+  const policy = app.spec?.syncPolicy;
+  const automated = policy?.automated;
   const images = app.status?.summary?.images || [];
   const urls = app.status?.summary?.externalURLs || [];
+  const dest = app.spec?.destination;
+  const ns = app.metadata.namespace || 'argocd';
+  const revisions =
+    sources.length > 1
+      ? app.status?.sync?.revisions || []
+      : app.status?.sync?.revision
+      ? [app.status.sync.revision]
+      : [];
+  const shownImages = allImages ? images : images.slice(0, MAX_IMAGES);
+  const link = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+  if (compact && !expanded) return <SummaryBar app={app} onExpand={() => setExpanded(true)} />;
   return (
-    <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+    <Paper
+      variant="outlined"
+      sx={{ py: 1.25, mb: 1.5, overflow: 'hidden', containerType: 'inline-size' }}
+    >
+      {compact && (
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', px: 1, mb: 0.5 }}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setExpanded(false)}
+            endIcon={<Icon icon="mdi:chevron-up" />}
+            sx={{ color: 'text.secondary' }}
+          >
+            Hide details
+          </Button>
+        </Box>
+      )}
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' },
-          gap: 2,
+          // One column on a phone; two, then three with Links and images across two; all five
+          // in one row on a wide panel.
+          gridTemplateColumns: '1fr',
+          [ABOVE.two]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+          [ABOVE.three]: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' },
+          [ABOVE.five]: {
+            gridTemplateColumns:
+              'minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.4fr)',
+          },
+          rowGap: 1.5,
+          // The first group of each row tucks its divider under the panel's edge.
+          ml: '-1px',
         }}
       >
-        <Fact label={sources.length > 1 ? `Sources (${sources.length})` : 'Source'}>
+        <Group
+          icon="mdi:source-branch"
+          title={sources.length > 1 ? `Sources (${sources.length})` : 'Source'}
+        >
           {sources.map((s, i) => (
-            <Box key={i}>
-              <RepoLink url={s.repoURL} />
-              <Typography variant="body2" color="text.secondary">
-                {s.chart ? `chart ${s.chart}` : s.path || (s.ref ? `ref: ${s.ref}` : '.')} @{' '}
-                {s.targetRevision || 'HEAD'}
-              </Typography>
-            </Box>
+            <Line key={i}>
+              <Box component="span" sx={{ fontWeight: 600, flexShrink: 0 }}>
+                <RepoLink url={s.repoURL} />
+              </Box>
+              <Cut title={`${s.repoURL || ''}\n${sourceLabel(s)}`}>
+                {s.chart
+                  ? `chart ${s.chart}`
+                  : s.path
+                  ? `› ${s.path}`
+                  : s.ref
+                  ? `ref: ${s.ref}`
+                  : '› .'}
+                <Box component="span" sx={{ color: 'text.secondary' }}>
+                  {' '}
+                  @ {s.targetRevision || 'HEAD'}
+                </Box>
+              </Cut>
+            </Line>
           ))}
-        </Fact>
-        <Fact label="Destination">
-          <Typography variant="body2">{destinationLabel(app.spec?.destination)}</Typography>
-        </Fact>
-        <Fact label="Project">
-          <MuiLink
-            component={RouterLink}
-            to={Router.createRouteURL(ROUTES.project, {
-              namespace: app.metadata.namespace || 'argocd',
-              name: app.spec?.project || 'default',
-            })}
-          >
-            {app.spec?.project || 'default'}
-          </MuiLink>
+        </Group>
+        <Group icon="mdi:target" title="Destination">
+          <Line label="Cluster">
+            <Cut title={dest?.server || dest?.name}>{destinationLabel(dest).split(' / ')[0]}</Cut>
+          </Line>
+          <Line label="Namespace">
+            <Cut>{dest?.namespace || '-'}</Cut>
+          </Line>
+        </Group>
+        <Group icon="mdi:folder-cog-outline" title="Project and sync policy">
+          <Line label="Project">
+            <MuiLink
+              component={RouterLink}
+              to={Router.createRouteURL(ROUTES.project, {
+                namespace: ns,
+                name: app.spec?.project || 'default',
+              })}
+              sx={{ flexShrink: 0 }}
+            >
+              {app.spec?.project || 'default'}
+            </MuiLink>
+          </Line>
           {owner && (
-            <Typography variant="body2" color="text.secondary">
-              from ApplicationSet{' '}
+            <Line label="From">
               <MuiLink
                 component={RouterLink}
-                to={Router.createRouteURL(ROUTES.appSet, {
-                  namespace: app.metadata.namespace || 'argocd',
-                  name: owner,
-                })}
+                to={Router.createRouteURL(ROUTES.appSet, { namespace: ns, name: owner })}
+                title={`ApplicationSet ${owner}`}
+                sx={link}
               >
                 {owner}
               </MuiLink>
-            </Typography>
+            </Line>
           )}
           {parent && (
-            <Typography variant="body2" color="text.secondary">
-              part of{' '}
+            <Line label="Part of">
               <MuiLink
                 component={RouterLink}
                 to={appURL(parent.metadata.name, parent.metadata.namespace, parent.cluster)}
+                title={parent.metadata.name}
+                sx={link}
               >
                 {parent.metadata.name}
               </MuiLink>
-            </Typography>
+            </Line>
           )}
-        </Fact>
-        <Fact label="Sync policy">
-          <Typography variant="body2">
-            {automated
-              ? ['Automated', automated.prune && 'prune', automated.selfHeal && 'self-heal']
-                  .filter(Boolean)
-                  .join(' · ')
-              : 'Manual'}
-          </Typography>
-          {app.spec?.syncPolicy?.retry && (
-            <Typography variant="body2" color="text.secondary">
-              {retryText(app.spec.syncPolicy.retry)}
-            </Typography>
+          <Line label="Sync">
+            <Cut>
+              {automated
+                ? ['Automated', automated.prune && 'prune', automated.selfHeal && 'self-heal']
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Manual'}
+            </Cut>
+          </Line>
+          {policy?.retry && (
+            <Line label="Retry">
+              <Cut title={retryText(policy.retry)}>
+                {retryText(policy.retry).replace(/^retry /, '')}
+              </Cut>
+            </Line>
           )}
-          {(app.spec?.syncPolicy?.syncOptions || []).length > 0 && (
-            <Typography variant="body2" color="text.secondary">
-              {(app.spec?.syncPolicy?.syncOptions || []).join(', ')}
-            </Typography>
+          {(policy?.syncOptions || []).length > 0 && (
+            <Line label="Options">
+              <Cut title={(policy?.syncOptions || []).join('\n')}>
+                {(policy?.syncOptions || []).join(', ')}
+              </Cut>
+            </Line>
           )}
-        </Fact>
-        <Fact label="Synced to">
-          {sources.length > 1 ? (
-            (app.status?.sync?.revisions || []).map((r, i) => (
-              <Box key={i}>
-                <RevisionLink repoURL={sources[i]?.repoURL} revision={r} />
-              </Box>
-            ))
-          ) : (
-            <RevisionLink repoURL={sources[0]?.repoURL} revision={app.status?.sync?.revision} />
-          )}
-        </Fact>
-        <Fact label="Last sync">
-          {op?.finishedAt || op?.startedAt ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <OperationChip phase={op.phase} />
-              <DateLabel date={op.finishedAt || op.startedAt!} format="mini" />
-            </Box>
-          ) : (
-            '-'
-          )}
-          {op?.operation && (
-            <Typography variant="body2" color="text.secondary">
-              by {appInitiator(app)}
-            </Typography>
-          )}
-        </Fact>
-        <Fact label="Reconciled">
-          {app.status?.reconciledAt ? (
-            <DateLabel date={app.status.reconciledAt} format="mini" />
-          ) : (
-            '-'
-          )}
-        </Fact>
-        {(images.length > 0 || urls.length > 0) && (
-          <Fact label={urls.length > 0 ? 'Links & images' : 'Images'}>
-            {urls.map(u => (
-              <Box key={u}>
-                <MuiLink href={u} target="_blank" rel="noopener noreferrer">
-                  {u}
-                </MuiLink>
-              </Box>
-            ))}
-            {images.slice(0, 4).map(i => (
-              <Box key={i}>
-                <Mono>{i}</Mono>
-              </Box>
-            ))}
-            {images.length > 4 && (
-              <Typography variant="caption" color="text.secondary">
-                +{images.length - 4} more
-              </Typography>
+        </Group>
+        <Group icon="mdi:sync" title="Sync status">
+          <Line label="Synced to">
+            {revisions.length === 0 && <Cut muted>-</Cut>}
+            <Cut>
+              {revisions.map((r, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 && ', '}
+                  <RevisionLink repoURL={sources[i]?.repoURL} revision={r} />
+                  {sources.length > 1 && (
+                    <Box component="span" sx={{ color: 'text.secondary', fontSize: '0.75rem' }}>
+                      {' '}
+                      {repoName(sources[i]?.repoURL)}
+                    </Box>
+                  )}
+                </React.Fragment>
+              ))}
+            </Cut>
+          </Line>
+          <Line label="Last sync">
+            {op?.finishedAt || op?.startedAt ? (
+              <>
+                <OperationChip phase={op.phase} />
+                <DateLabel date={op.finishedAt || op.startedAt!} format="mini" />
+                {op.operation && <Cut muted>by {appInitiator(app)}</Cut>}
+              </>
+            ) : lastChange(app)?.kind === 'deploy' ? (
+              <LastChangeCell app={app} />
+            ) : (
+              <Cut muted title="Argo CD recorded no sync">
+                none recorded
+              </Cut>
             )}
-          </Fact>
+          </Line>
+          <Line label="Reconciled">
+            {app.status?.reconciledAt ? (
+              <DateLabel date={app.status.reconciledAt} format="mini" />
+            ) : (
+              <Cut muted>-</Cut>
+            )}
+          </Line>
+        </Group>
+        {(images.length > 0 || urls.length > 0) && (
+          <Group
+            icon="mdi:link-variant"
+            title={urls.length > 0 ? 'Links and images' : 'Images'}
+            wide
+          >
+            {urls.map(u => (
+              <Line key={u}>
+                <Box
+                  component="span"
+                  sx={{ display: 'flex', color: 'text.secondary', flexShrink: 0 }}
+                >
+                  <Icon icon="mdi:open-in-new" width={14} />
+                </Box>
+                <MuiLink href={u} target="_blank" rel="noopener noreferrer" title={u} sx={link}>
+                  {u.replace(/^https?:\/\//, '').replace(/\/$/, '')}
+                </MuiLink>
+              </Line>
+            ))}
+            {images.length > 0 && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: urls.length ? 0.5 : 0 }}>
+                {shownImages.map(i => (
+                  <Tooltip key={i} title={i}>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={imageShort(i)}
+                      sx={{ height: 22, fontSize: '0.72rem', maxWidth: 200 }}
+                    />
+                  </Tooltip>
+                ))}
+                {images.length > MAX_IMAGES && (
+                  <Chip
+                    size="small"
+                    label={allImages ? 'Fewer' : `+${images.length - MAX_IMAGES}`}
+                    onClick={() => setAllImages(v => !v)}
+                    aria-expanded={allImages}
+                    title={allImages ? undefined : images.slice(MAX_IMAGES).join('\n')}
+                    sx={{ height: 22, fontSize: '0.72rem' }}
+                  />
+                )}
+              </Box>
+            )}
+          </Group>
         )}
       </Box>
     </Paper>
@@ -390,6 +755,7 @@ function ResourcesTab({ tree, local }: { tree: Tree; local: boolean }) {
           getter: (r: TreeNode) =>
             local ? <ResourceLink kind={r.kind} name={r.name} namespace={r.namespace} /> : r.name,
           sort: (r: TreeNode) => r.name,
+          cellProps: { style: { minWidth: 260 } },
         },
         {
           label: 'Namespace',
@@ -450,6 +816,7 @@ function LastSyncResult({ app }: { app: ApplicationJson }) {
           {
             label: 'Name',
             getter: (r: SyncResultResource) => `${r.namespace ? `${r.namespace}/` : ''}${r.name}`,
+            cellProps: { style: { minWidth: 240, wordBreak: 'break-word' } },
           },
           {
             label: 'Result',
@@ -470,8 +837,7 @@ function LastSyncResult({ app }: { app: ApplicationJson }) {
           },
           {
             label: 'Phase',
-            getter: (r: SyncResultResource) =>
-              [r.syncPhase, r.hookPhase].filter(Boolean).join(' / ') || '-',
+            getter: (r: SyncResultResource) => resultPhase(r),
           },
           {
             label: 'Message',
@@ -671,6 +1037,9 @@ export function AppDetail() {
   );
   const { loaders, live } = useLiveObjects(namespaces, targetCluster);
   const windows = useSyncWindows(item);
+  // The resource panel covers the right of the page; make room for it on wide screens.
+  const [panel, setPanel] = React.useState(false);
+  const [focus, setFocus] = React.useState<{ id: string; seq: number } | null>(null);
   const tree = React.useMemo(() => {
     if (!app) return null;
     const t = buildTree(app, local ? live : null);
@@ -732,41 +1101,78 @@ export function AppDetail() {
   const podCount = [...tree.nodes.values()].filter(n => n.kind === 'Pod').length;
   const loading = local && namespaces.length > 0 && !live;
 
+  const problems = local ? appIssues(app, tree, live) : [];
   return (
-    <Box sx={{ p: { xs: 1, sm: 2 } }}>
+    <Box
+      sx={{
+        p: { xs: 1, sm: 2 },
+        pr: { md: panel && tab === 'tree' ? '664px' : undefined },
+        transition: 'padding 150ms',
+      }}
+    >
       {loaders}
-      <MuiLink
-        component={RouterLink}
-        to={Router.createRouteURL(ROUTES.apps)}
-        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mb: 1 }}
+      <Box
+        component="header"
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 2,
+          rowGap: 1,
+          mb: 1.5,
+        }}
       >
-        <Icon icon="mdi:arrow-left" /> Applications
-      </MuiLink>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 2 }}>
-        <Box sx={{ color: '#ef7b4d', display: 'flex' }}>
-          <Icon icon="simple-icons:argo" width={36} />
-        </Box>
-        <Box sx={{ flex: 1, minWidth: 220 }}>
-          <Typography variant="h4" component="h1" sx={{ wordBreak: 'break-all' }}>
-            {app.metadata.name}
-          </Typography>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mt: 0.5 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 1.5,
+            rowGap: 0.5,
+            flex: 1,
+            minWidth: 280,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+            <Box sx={{ color: '#ef7b4d', display: 'flex' }}>
+              <Icon icon="simple-icons:argo" width={28} />
+            </Box>
+            <MuiLink
+              component={RouterLink}
+              to={Router.createRouteURL(ROUTES.apps)}
+              underline="hover"
+              sx={{ color: 'text.secondary', fontSize: '0.95rem', whiteSpace: 'nowrap' }}
+            >
+              Applications
+            </MuiLink>
+            <Typography color="text.secondary" aria-hidden>
+              /
+            </Typography>
+            <Typography
+              variant="h5"
+              component="h1"
+              sx={{ fontWeight: 600, wordBreak: 'break-all', lineHeight: 1.25 }}
+            >
+              {app.metadata.name}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5 }}>
             <HealthBadge
               status={app.status?.health?.status}
               message={app.status?.health?.message}
             />
             <SyncBadge status={app.status?.sync?.status} />
             {outOfSync > 0 && (
-              <Typography variant="body2" color="warning.main">
+              <Typography variant="body2" sx={{ color: warningText }}>
                 {outOfSync} out of sync
               </Typography>
             )}
             {unhealthy > 0 && (
-              <Typography variant="body2" color="error.main">
+              <Typography variant="body2" sx={{ color: errorText }}>
                 {unhealthy} not healthy
               </Typography>
             )}
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" color="text.secondary" title="Namespace of the Application">
               namespace {app.metadata.namespace}
             </Typography>
             {app.metadata.deletionTimestamp && (
@@ -782,9 +1188,17 @@ export function AppDetail() {
         <AppActions item={item} />
       </Box>
       <OperationBanner item={item} />
+      <ProblemsBanner
+        app={app}
+        problems={problems}
+        onOpen={id => {
+          selectTab('tree');
+          setFocus({ id, seq: Date.now() });
+        }}
+      />
       <SyncWindowNote state={windows} />
       <Conditions app={app} />
-      <Summary app={app} parent={parent} />
+      <Summary app={app} parent={parent} compact={panel && tab === 'tree'} />
       <TargetClusterContext.Provider value={target.cluster}>
         <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
           {local && targetCluster !== viewed && (
@@ -797,11 +1211,18 @@ export function AppDetail() {
             value={tab}
             onChange={(_, v) => selectTab(v)}
             variant="scrollable"
-            sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+            // Icon and label side by side need no more than a plain tab's height.
+            sx={{
+              mb: 1.5,
+              minHeight: 44,
+              borderBottom: 1,
+              borderColor: 'divider',
+              '& .MuiTab-root': { minHeight: 44, py: 1 },
+            }}
           >
             <Tab
               value="tree"
-              label="Tree"
+              label="Topology"
               icon={<Icon icon="mdi:sitemap-outline" />}
               iconPosition="start"
             />
@@ -846,6 +1267,9 @@ export function AppDetail() {
               live={live}
               home={{ cluster: item.cluster || viewed, namespace: app.metadata.namespace || '' }}
               partial={local ? undefined : remote}
+              onPanel={setPanel}
+              focus={focus}
+              onOpenPods={() => selectTab('pods')}
             />
           )}
           {tab === 'pods' &&
@@ -856,7 +1280,12 @@ export function AppDetail() {
             ))}
           {tab === 'resources' && <ResourcesTab tree={tree} local={local} />}
           {tab === 'history' && <HistoryTab item={item} />}
-          {tab === 'events' && <ObjectEventList object={item} />}
+          {tab === 'events' && (
+            <>
+              {local && <ResourceWarnings tree={tree} namespaces={namespaces} />}
+              <ObjectEventList object={item} />
+            </>
+          )}
           {tab === 'manifest' && <ManifestTab item={item} />}
         </Paper>
       </TargetClusterContext.Provider>

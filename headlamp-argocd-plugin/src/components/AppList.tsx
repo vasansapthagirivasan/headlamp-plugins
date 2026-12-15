@@ -4,7 +4,8 @@
  * applications, and a card or table view.
  */
 import { Icon } from '@iconify/react';
-import { DateLabel, Loader, SimpleTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { Utils } from '@kinvolk/headlamp-plugin/lib';
+import { Loader } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import {
   Alert,
   Box,
@@ -13,26 +14,24 @@ import {
   Card,
   CardActionArea,
   Chip,
+  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   FormControlLabel,
-  IconButton,
   InputAdornment,
   LinearProgress,
-  Link as MuiLink,
   MenuItem,
-  Switch,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import React from 'react';
-import { Link as RouterLink, useHistory, useLocation } from 'react-router-dom';
+import { useHistory, useLocation } from 'react-router-dom';
 import {
   AppFilter,
   appKey,
@@ -40,7 +39,6 @@ import {
   clusterOf,
   compareBy,
   countApps,
-  destinationLabel,
   facet,
   filterToQuery,
   HEALTH_ORDER,
@@ -51,8 +49,6 @@ import {
   queryToFilter,
   refreshPatch,
   SORT_LABEL,
-  sourceLabel,
-  sourcesOf,
   syncFailed,
   syncOf,
   syncPatch,
@@ -61,19 +57,32 @@ import { ApplicationJson, HealthStatus, SyncStatus } from '../model/types';
 import { Application, ROUTES } from '../resources';
 import { AppActions } from './Actions';
 import {
+  AppFacts,
+  DestinationCell,
+  FavoriteButton,
+  LastChangeCell,
+  PodReadiness,
+  WhyLine,
+} from './AppCells';
+import { AppTable } from './AppTable';
+import {
   appURL,
+  errorText,
   HEALTH,
   HealthBadge,
   isNotFound,
   NotInstalled,
   SYNC,
   SyncBadge,
+  Toggle,
   useAppPermission,
   useArgoClusters,
 } from './common';
+import { LiveState, useLiveApps } from './LiveApps';
 import { NewAppDialog } from './NewApp';
 
 const VIEW_KEY = 'headlamp-argocd-plugin.view';
+const LIVE_KEY = 'headlamp-argocd-plugin.live';
 const FAVORITES_KEY = 'headlamp-argocd-plugin.favorites';
 const SORT_KEY = 'headlamp-argocd-plugin.sort';
 const FLEET_KEY = 'headlamp-argocd-plugin.fleet';
@@ -115,7 +124,7 @@ function readView(): 'cards' | 'table' {
   }
 }
 
-function Tile({
+export function Tile({
   label,
   count,
   color,
@@ -169,43 +178,25 @@ function toggle<T>(list: T[] | undefined, v: T): T[] {
   return l.includes(v) ? l.filter(x => x !== v) : [...l, v];
 }
 
-function FavoriteButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <Tooltip title={on ? 'Remove from favourites' : 'Add to favourites'}>
-      <IconButton
-        size="small"
-        aria-label={on ? 'Remove from favourites' : 'Add to favourites'}
-        aria-pressed={on}
-        onClick={e => {
-          e.stopPropagation();
-          onToggle();
-        }}
-        onMouseDown={e => e.stopPropagation()}
-        sx={{ color: on ? '#f4c030' : 'text.disabled' }}
-      >
-        <Icon icon={on ? 'mdi:star' : 'mdi:star-outline'} width={20} />
-      </IconButton>
-    </Tooltip>
-  );
-}
-
 function AppCard({
   item,
+  live,
   home,
   favorite,
   onFavorite,
 }: {
   item: Application;
+  live: LiveState;
   /** The Headlamp cluster running this app's Argo CD, shown in the fleet view. */
   home?: string;
   favorite: boolean;
   onFavorite: () => void;
 }) {
   const app = item.jsonData as ApplicationJson;
-  const labels = Object.entries(app.metadata.labels || {});
   const history = useHistory();
   const health = healthOf(app);
   const op = app.status?.operationState;
+  const [details, setDetails] = React.useState(false);
   return (
     <Card
       variant="outlined"
@@ -220,104 +211,106 @@ function AppCard({
         onClick={() =>
           history.push(appURL(app.metadata.name, app.metadata.namespace, item.cluster))
         }
-        sx={{ p: 2, flex: 1, display: 'block' }}
+        sx={{
+          px: 2,
+          pt: 1.25,
+          pb: 1.5,
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'stretch',
+          justifyContent: 'flex-start',
+          gap: 1,
+        }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           <Box sx={{ color: '#ef7b4d', display: 'flex' }}>
             <Icon icon="simple-icons:argo" width={20} />
           </Box>
           <Typography
             variant="subtitle1"
-            sx={{ fontWeight: 600, flex: 1 }}
+            sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}
             noWrap
             title={app.metadata.name}
           >
             {app.metadata.name}
           </Typography>
           {app.spec?.project && app.spec.project !== 'default' && (
-            <Chip size="small" label={app.spec.project} variant="outlined" />
+            <Chip size="small" label={app.spec.project} variant="outlined" sx={{ height: 20 }} />
           )}
-          <FavoriteButton on={favorite} onToggle={onFavorite} />
+          <Box sx={{ mr: -1 }}>
+            <FavoriteButton on={favorite} onToggle={onFavorite} />
+          </Box>
         </Box>
         {home && (
-          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
             Argo CD in {home}
           </Typography>
         )}
-        {labels.length > 0 && (
-          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mb: 1 }}>
-            {labels.slice(0, 3).map(([k, v]) => (
-              <Chip
-                key={k}
-                size="small"
-                variant="outlined"
-                label={`${k}=${v}`}
-                sx={{ height: 20, fontSize: '0.7rem', maxWidth: 200 }}
-              />
-            ))}
-            {labels.length > 3 && (
-              <Tooltip
-                title={labels
-                  .slice(3)
-                  .map(([k, v]) => `${k}=${v}`)
-                  .join(', ')}
-              >
-                <Chip size="small" label={`+${labels.length - 3}`} sx={{ height: 20 }} />
-              </Tooltip>
-            )}
-          </Box>
-        )}
-        <Box sx={{ display: 'flex', gap: 2, mb: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
           <HealthBadge status={health} message={app.status?.health?.message} />
           <SyncBadge status={syncOf(app)} />
-          {op?.phase === 'Running' && <Chip size="small" color="info" label="Syncing" />}
+          {op?.phase === 'Running' && (
+            <Chip size="small" color="info" label="Syncing" sx={{ height: 20 }} />
+          )}
           {app.metadata.deletionTimestamp && (
             <Chip
               size="small"
               color="error"
               icon={<Icon icon="mdi:delete-outline" />}
               label="Deleting"
+              sx={{ height: 20 }}
             />
           )}
           {(op?.phase === 'Failed' || op?.phase === 'Error') && (
-            <Chip size="small" color="error" variant="outlined" label="Sync failed" />
+            <Chip
+              size="small"
+              color="error"
+              variant="outlined"
+              label="Sync failed"
+              sx={{ height: 20 }}
+            />
           )}
-        </Box>
-        {sourcesOf(app.spec).map((s, i) => (
-          <Box
-            key={i}
-            sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'text.secondary' }}
-          >
-            <Icon icon="mdi:source-branch" width={16} />
-            <Typography variant="body2" noWrap title={sourceLabel(s)}>
-              {sourceLabel(s)}
-            </Typography>
+          <Box sx={{ flex: 1 }} />
+          <Box sx={{ color: 'text.secondary' }}>
+            <LastChangeCell app={app} compact />
           </Box>
-        ))}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'text.secondary' }}>
-          <Icon icon="mdi:target" width={16} />
-          <Typography variant="body2" noWrap>
-            {destinationLabel(app.spec?.destination)}
-          </Typography>
         </Box>
-        {(op?.finishedAt || op?.startedAt) && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'text.secondary' }}>
-            <Icon icon="mdi:history" width={16} />
-            <Typography variant="body2" component="span">
-              last sync <DateLabel date={op.finishedAt || op.startedAt!} format="mini" />
-            </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <Box sx={{ color: 'text.secondary', display: 'flex' }}>
+            <Icon icon="mdi:target" width={16} />
           </Box>
-        )}
+          <DestinationCell app={app} inline />
+        </Box>
+        <PodReadiness live={live} barWidth={88} />
+        <WhyLine app={app} live={live} />
       </CardActionArea>
-      <Box sx={{ px: 2, pb: 1.5 }}>
+      <Divider />
+      <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
         <AppActions item={item} compact />
+        <Box sx={{ flex: 1 }} />
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setDetails(d => !d)}
+          aria-expanded={details}
+          endIcon={<Icon icon={details ? 'mdi:chevron-up' : 'mdi:chevron-down'} />}
+          sx={{ color: 'text.secondary' }}
+        >
+          Details
+        </Button>
       </Box>
+      <Collapse in={details} unmountOnExit>
+        <Box sx={{ px: 2, pb: 1.5 }}>
+          <AppFacts app={app} live={live} />
+        </Box>
+      </Collapse>
     </Card>
   );
 }
 
 /** Single choice among the values in use, with counts; hidden when there is only one value. */
-function FacetSelect({
+export function FacetSelect({
   label,
   all,
   options,
@@ -442,7 +435,7 @@ function BulkDialog({
                   {i.metadata.name}
                 </Typography>
                 {r && (
-                  <Typography variant="caption" color="error.main" noWrap title={r}>
+                  <Typography variant="caption" sx={{ color: errorText }} noWrap title={r}>
                     {r}
                   </Typography>
                 )}
@@ -573,6 +566,18 @@ export function AppList() {
   const [bulk, setBulk] = React.useState<BulkAction | null>(null);
 
   const all = React.useMemo(() => items || [], [items]);
+  // Live state (why unhealthy, pods, CPU / memory), read once per cluster for all the apps.
+  const [liveOn, setLiveOnState] = React.useState(() => readStored(LIVE_KEY, true));
+  const setLiveOn = (on: boolean) => {
+    setLiveOnState(on);
+    store(LIVE_KEY, on);
+  };
+  const viewedCluster = Utils.getCluster() || '';
+  const liveItems = React.useMemo(
+    () => all.map(i => ({ app: i.jsonData as ApplicationJson, home: i.cluster || viewedCluster })),
+    [all, viewedCluster]
+  );
+  const { loaders: liveLoaders, liveOf } = useLiveApps(liveItems, liveOn);
   const json = React.useMemo(() => all.map(i => i.jsonData as ApplicationJson), [all]);
   const counts = React.useMemo(() => countApps(json), [json]);
   const projects = React.useMemo(() => facet(json, a => a.spec?.project || 'default'), [json]);
@@ -635,6 +640,7 @@ export function AppList() {
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 } }}>
+      {liveLoaders}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 2 }}>
         <Typography variant="h4" component="h1" sx={{ flex: 1 }}>
           Applications
@@ -720,7 +726,7 @@ export function AppList() {
         />
         {(argoClusters?.length || 0) > 1 && (
           <FormControlLabel
-            control={<Switch checked={fleet} onChange={e => setFleet(e.target.checked)} />}
+            control={<Toggle checked={fleet} onChange={e => setFleet(e.target.checked)} />}
             label={`All Argo CD instances (${argoClusters!.length})`}
             title="Applications of every Headlamp cluster that runs Argo CD"
           />
@@ -785,7 +791,8 @@ export function AppList() {
         </Typography>
         <Box sx={{ flex: 1 }} />
         {canBulk && shown.length > 1 && (
-          <>
+          // One unit, so a narrow toolbar never splits the two across rows.
+          <Box sx={{ display: 'flex', gap: 1 }}>
             <Button
               size="small"
               variant="outlined"
@@ -802,8 +809,13 @@ export function AppList() {
             >
               Sync {shown.length}
             </Button>
-          </>
+          </Box>
         )}
+        <FormControlLabel
+          control={<Toggle checked={liveOn} onChange={e => setLiveOn(e.target.checked)} />}
+          label="Live status"
+          title="Pods, restarts, CPU / memory and why an app is unhealthy, read from each app's cluster"
+        />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => changeView(v)}>
           <ToggleButton value="cards" aria-label="Cards">
             <Icon icon="mdi:view-grid-outline" width={20} />
@@ -839,6 +851,7 @@ export function AppList() {
             <AppCard
               key={i.metadata.uid || i.metadata.name}
               item={i}
+              live={liveOf(i.jsonData as ApplicationJson)}
               home={fleetOn ? i.cluster : undefined}
               favorite={favorites.has(appKey(i.jsonData as ApplicationJson))}
               onFavorite={() => toggleFav(appKey(i.jsonData as ApplicationJson))}
@@ -846,86 +859,13 @@ export function AppList() {
           ))}
         </Box>
       ) : (
-        <SimpleTable
-          data={shown}
-          emptyMessage="No application matches the filters."
-          columns={[
-            {
-              label: '',
-              getter: (i: Application) => (
-                <FavoriteButton
-                  on={favorites.has(appKey(i.jsonData as ApplicationJson))}
-                  onToggle={() => toggleFav(appKey(i.jsonData as ApplicationJson))}
-                />
-              ),
-            },
-            {
-              label: 'Name',
-              getter: (i: Application) => (
-                <Box>
-                  <MuiLink
-                    component={RouterLink}
-                    to={appURL(i.metadata.name, i.metadata.namespace, i.cluster)}
-                  >
-                    {i.metadata.name}
-                  </MuiLink>
-                  {fleetOn && (
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      Argo CD in {i.cluster}
-                    </Typography>
-                  )}
-                </Box>
-              ),
-              sort: (i: Application) => i.metadata.name,
-            },
-            {
-              label: 'Health',
-              getter: (i: Application) => (
-                <HealthBadge
-                  status={healthOf(i.jsonData as ApplicationJson)}
-                  message={(i.jsonData as ApplicationJson).status?.health?.message}
-                />
-              ),
-              sort: (i: Application) =>
-                HEALTH_ORDER.indexOf(healthOf(i.jsonData as ApplicationJson)),
-            },
-            {
-              label: 'Sync',
-              getter: (i: Application) => (
-                <SyncBadge status={syncOf(i.jsonData as ApplicationJson)} />
-              ),
-              sort: (i: Application) => syncOf(i.jsonData as ApplicationJson),
-            },
-            {
-              label: 'Project',
-              getter: (i: Application) =>
-                (i.jsonData as ApplicationJson).spec?.project || 'default',
-            },
-            {
-              label: 'Source',
-              getter: (i: Application) =>
-                sourcesOf((i.jsonData as ApplicationJson).spec)
-                  .map(sourceLabel)
-                  .join(', '),
-            },
-            {
-              label: 'Destination',
-              getter: (i: Application) =>
-                destinationLabel((i.jsonData as ApplicationJson).spec?.destination),
-            },
-            {
-              label: 'Last sync',
-              getter: (i: Application) => {
-                const op = (i.jsonData as ApplicationJson).status?.operationState;
-                return op?.finishedAt || op?.startedAt ? (
-                  <DateLabel date={op.finishedAt || op.startedAt!} format="mini" />
-                ) : (
-                  '-'
-                );
-              },
-            },
-            { label: '', getter: (i: Application) => <AppActions item={i} compact /> },
-          ]}
+        <AppTable
+          items={shown}
+          liveOf={liveOf}
+          liveOn={liveOn}
+          fleetOn={fleetOn}
+          favorites={favorites}
+          onFavorite={toggleFav}
         />
       )}
       {creating && <NewAppDialog onClose={() => setCreating(false)} />}

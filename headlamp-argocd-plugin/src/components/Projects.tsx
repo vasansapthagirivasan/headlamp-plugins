@@ -11,10 +11,11 @@ import {
   SectionBox,
   SimpleTable,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { Alert, Box, Chip, Link as MuiLink, Paper, Typography } from '@mui/material';
+import { Alert, Box, Chip, Link as MuiLink, Paper, Tooltip, Typography } from '@mui/material';
 import React from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import { destinationLabel, healthOf, syncOf } from '../model/app';
+import { repoName } from '../model/display';
 import { ApplicationJson, AppProjectJson } from '../model/types';
 import { AppProject, ROUTES } from '../resources';
 import {
@@ -35,13 +36,39 @@ function appsOfProject(apps: ApplicationJson[], name: string) {
   return apps.filter(a => (a.spec?.project || 'default') === name);
 }
 
-function Chips({ items }: { items: string[] }) {
+const MAX_CHIPS = 3;
+
+/**
+ * Chips for a list of strings: `short` makes each one compact (the full text on hover) and more
+ * than a few fold into a "+N" chip that lists them all on hover.
+ */
+function Chips({
+  items,
+  short = (s: string) => s,
+  max = MAX_CHIPS,
+}: {
+  items: string[];
+  short?: (s: string) => string;
+  max?: number;
+}) {
   if (items.length === 0) return <Typography variant="body2">-</Typography>;
   return (
     <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-      {items.map(i => (
-        <Chip key={i} size="small" variant="outlined" label={i} />
+      {items.slice(0, max).map(i => (
+        <Tooltip key={i} title={i}>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={short(i)}
+            sx={{ maxWidth: max > MAX_CHIPS ? '100%' : 240 }}
+          />
+        </Tooltip>
       ))}
+      {items.length > max && (
+        <Tooltip title={<Box sx={{ whiteSpace: 'pre-line' }}>{items.slice(max).join('\n')}</Box>}>
+          <Chip size="small" label={`+${items.length - max}`} />
+        </Tooltip>
+      )}
     </Box>
   );
 }
@@ -85,11 +112,15 @@ export function ProjectList() {
           {
             label: 'Description',
             getter: (p: AppProject) => (p.jsonData as AppProjectJson).spec?.description || '-',
+            cellProps: { style: { minWidth: 220, maxWidth: 360 } },
           },
           {
             label: 'Source repositories',
             getter: (p: AppProject) => (
-              <Chips items={(p.jsonData as AppProjectJson).spec?.sourceRepos || []} />
+              <Chips
+                items={(p.jsonData as AppProjectJson).spec?.sourceRepos || []}
+                short={r => (/^[a-z+]+:\/\//.test(r) || r.includes('@') ? repoName(r) : r)}
+              />
             ),
           },
           {
@@ -161,25 +192,25 @@ export function ProjectDetail() {
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Source repositories
             </Typography>
-            <Chips items={p.spec?.sourceRepos || []} />
+            <Chips items={p.spec?.sourceRepos || []} max={100} />
           </Box>
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Destinations
             </Typography>
-            <Chips items={(p.spec?.destinations || []).map(d => destinationLabel(d))} />
+            <Chips items={(p.spec?.destinations || []).map(d => destinationLabel(d))} max={100} />
           </Box>
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Cluster resources allowed
             </Typography>
-            <Chips items={kinds(p.spec?.clusterResourceWhitelist)} />
+            <Chips items={kinds(p.spec?.clusterResourceWhitelist)} max={100} />
           </Box>
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Namespace resources denied
             </Typography>
-            <Chips items={kinds(p.spec?.namespaceResourceBlacklist)} />
+            <Chips items={kinds(p.spec?.namespaceResourceBlacklist)} max={100} />
           </Box>
         </Box>
       </Paper>

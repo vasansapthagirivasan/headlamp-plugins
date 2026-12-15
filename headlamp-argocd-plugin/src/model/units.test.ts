@@ -17,7 +17,7 @@ describe('units', () => {
   it('formats', () => {
     expect(formatCpu(0.4)).toBe('<1m');
     expect(formatCpu(12.4)).toBe('12m');
-    expect(formatCpu(1500)).toBe('1.50');
+    expect(formatCpu(1500)).toBe('1.50 cores');
     expect(formatMem(8 * 2 ** 20)).toBe('8Mi');
     expect(formatMem(3 * 2 ** 30)).toBe('3.0Gi');
     expect(age('2026-01-01T00:00:00Z', Date.parse('2026-01-01T02:30:00Z'))).toBe('2h');

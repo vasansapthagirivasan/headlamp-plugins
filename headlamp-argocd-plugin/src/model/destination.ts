@@ -72,13 +72,15 @@ interface Container {
   }>;
 }
 
-interface PodSpec {
+export interface PodSpec {
   containers?: Container[];
   initContainers?: Container[];
   imagePullSecrets?: Array<{ name?: string }>;
+  serviceAccountName?: string;
   volumes?: Array<{
     configMap?: { name?: string };
     secret?: { secretName?: string };
+    persistentVolumeClaim?: { claimName?: string };
     projected?: {
       sources?: Array<{ configMap?: { name?: string }; secret?: { name?: string } }>;
     };

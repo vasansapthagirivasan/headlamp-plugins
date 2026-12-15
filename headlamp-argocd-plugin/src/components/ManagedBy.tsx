@@ -83,7 +83,10 @@ export function ManagedByArgo({ resource }: Props) {
 }
 
 function AppCell({ appName, clusters }: { appName: string; clusters: string[] }) {
-  const { app, url } = useManagingApp(appName, clusters);
+  const { loaded, app, url } = useManagingApp(appName, clusters);
+  // Helm and Flux set app.kubernetes.io/instance too (Argo CD's older tracking label): show only
+  // names that are real Argo CD applications, as the banner does.
+  if (!loaded || !app) return null;
   const health = app?.status?.health?.status;
   const sync = app?.status?.sync?.status;
   return (

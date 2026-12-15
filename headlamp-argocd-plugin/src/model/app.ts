@@ -89,19 +89,8 @@ export function shortRevision(rev?: string): string {
   return /^[0-9a-f]{40}$/.test(rev) ? rev.slice(0, 7) : rev;
 }
 
-/** Browser URL of a commit for the common Git hosts; undefined when unknown. */
-export function commitURL(
-  repoURL: string | undefined,
-  rev: string | undefined
-): string | undefined {
-  if (!repoURL || !rev || !/^[0-9a-f]{7,40}$/.test(rev)) return undefined;
-  const https = repoURL.replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '');
-  if (!/^https:\/\//.test(https)) return undefined;
-  if (/github\.com|gitea|codeberg/.test(https)) return `${https}/commit/${rev}`;
-  if (/gitlab/.test(https)) return `${https}/-/commit/${rev}`;
-  if (/bitbucket\.org/.test(https)) return `${https}/commits/${rev}`;
-  return undefined;
-}
+// Commit and compare links live with the other Git links; re-exported for existing callers.
+export { commitURL, compareURL } from './git';
 
 export function historyRevision(h: HistoryEntry): string {
   return h.revision || (h.revisions || []).join(', ');
@@ -180,19 +169,42 @@ export function matchesFilter(
   }
   const q = f.search?.trim().toLowerCase();
   if (!q) return true;
-  const haystack = [
-    app.metadata.name,
-    app.metadata.namespace,
-    app.spec?.project,
-    app.spec?.destination?.namespace,
-    destinationLabel(app.spec?.destination),
-    ...sourcesOf(app.spec).map(sourceLabel),
-    ...Object.entries(app.metadata.labels || {}).map(([k, v]) => `${k}=${v}`),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return q.split(/\s+/).every(term => haystack.includes(term));
+  const { text, words } = searchIndex(app);
+  return q.split(/\s+/).every(term => text.includes(term) || words.has(term));
+}
+
+/**
+ * What a search looks at, built once per application object: its name, namespace, project,
+ * destination, sources and labels, plus what the list shows (images) and what it tracks (the
+ * names of its resources, so "worker" finds the app that deploys a worker). The status words
+ * (healthy, degraded, synced, outofsync …) match whole, since "sync" would otherwise match
+ * every application.
+ */
+const SEARCH_INDEX = new WeakMap<ApplicationJson, { text: string; words: Set<string> }>();
+
+function searchIndex(app: ApplicationJson): { text: string; words: Set<string> } {
+  let hit = SEARCH_INDEX.get(app);
+  if (!hit) {
+    hit = {
+      text: [
+        app.metadata.name,
+        app.metadata.namespace,
+        app.spec?.project,
+        app.spec?.destination?.namespace,
+        destinationLabel(app.spec?.destination),
+        ...sourcesOf(app.spec).map(sourceLabel),
+        ...Object.entries(app.metadata.labels || {}).map(([k, v]) => `${k}=${v}`),
+        ...(app.status?.summary?.images || []),
+        ...(app.status?.resources || []).map(r => r.name),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase(),
+      words: new Set([healthOf(app).toLowerCase(), syncOf(app).toLowerCase()]),
+    };
+    SEARCH_INDEX.set(app, hit);
+  }
+  return hit;
 }
 
 const FILTER_KEYS = [
@@ -231,7 +243,7 @@ export function queryToFilter(search: string): AppFilter {
 }
 
 /** Distinct values with counts, most used first, for filter menus. */
-export function facet(apps: ApplicationJson[], key: (a: ApplicationJson) => string) {
+export function facet<T>(apps: T[], key: (a: T) => string) {
   const counts = new Map<string, number>();
   for (const a of apps) counts.set(key(a), (counts.get(key(a)) || 0) + 1);
   return [...counts.entries()]

@@ -48,7 +48,7 @@ import {
 } from '../model/newapp';
 import { ApplicationJson, ApplicationSetJson, AppProjectJson } from '../model/types';
 import { Application, ApplicationSet, AppProject } from '../resources';
-import { appURL, useApplications } from './common';
+import { appURL, useApplications, warningText } from './common';
 
 const EXAMPLE = {
   repoURL: 'https://github.com/argoproj/argocd-example-apps.git',
@@ -107,7 +107,7 @@ function SuggestField({
           placeholder={placeholder}
           InputLabelProps={{ ...params.InputLabelProps, shrink: true }}
           helperText={warning || helperText || ' '}
-          FormHelperTextProps={{ sx: warning ? { color: 'warning.main' } : undefined }}
+          FormHelperTextProps={{ sx: warning ? { color: warningText } : undefined }}
         />
       )}
     />

@@ -16,6 +16,8 @@ export const ROUTES = {
   projects: `${PLUGIN}-projects`,
   project: `${PLUGIN}-project`,
   resources: `${PLUGIN}-resources`,
+  releases: `${PLUGIN}-releases`,
+  inventory: `${PLUGIN}-inventory`,
 };
 
 /** Headlamp's object shape with the Argo CD spec / status on top. */

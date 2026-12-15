@@ -4,7 +4,17 @@
  */
 import { Icon } from '@iconify/react';
 import { ApiProxy, K8s, Router, Utils } from '@kinvolk/headlamp-plugin/lib';
-import { Alert, Box, Chip, Link as MuiLink, Tooltip, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Chip,
+  Link as MuiLink,
+  Switch,
+  SwitchProps,
+  Theme,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { WindowState, windowState } from '../model/syncwindows';
@@ -30,6 +40,13 @@ export const HEALTH: Record<HealthStatus, { color: string; icon: string }> = {
   Missing: { color: '#f4c030', icon: 'mdi:ghost-outline' },
   Unknown: { color: '#8a8f98', icon: 'mdi:help-circle-outline' },
 };
+
+/**
+ * Text colours for problems that stay readable (at least 4.5:1) on both Headlamp themes: the
+ * theme's own error and warning colours are too dark for small text on the dark theme.
+ */
+export const errorText = (t: Theme) => (t.palette.mode === 'dark' ? '#ff8f8f' : '#b3261e');
+export const warningText = (t: Theme) => (t.palette.mode === 'dark' ? '#ffcb52' : '#8a5a00');
 
 export const SYNC: Record<SyncStatus, { color: string; icon: string; label: string }> = {
   Synced: { color: '#18be94', icon: 'mdi:check-circle', label: 'Synced' },
@@ -637,5 +654,37 @@ export function SyncWindowNote({ state }: { state: WindowState | null }) {
         ? 'Argo CD refuses syncs until then.'
         : 'Automated syncs wait until then.'}
     </Alert>
+  );
+}
+
+// ----- Toggle -----
+
+/** Green track when on. */
+const TOGGLE_ON = '#18be94';
+
+/**
+ * A switch whose state reads at a glance: green track when on, grey track and a dimmer knob
+ * when off (the default switch looks almost the same either way in a dark theme).
+ */
+export function Toggle(props: SwitchProps) {
+  return (
+    <Switch
+      {...props}
+      sx={{
+        '& .MuiSwitch-switchBase.Mui-checked': { color: '#fff' },
+        '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+          bgcolor: TOGGLE_ON,
+          opacity: 1,
+        },
+        '& .MuiSwitch-switchBase:not(.Mui-checked) .MuiSwitch-thumb': {
+          bgcolor: theme => (theme.palette.mode === 'dark' ? '#8a909a' : '#fafafa'),
+        },
+        '& .MuiSwitch-track': {
+          bgcolor: theme => (theme.palette.mode === 'dark' ? '#3d434c' : '#b8c0cc'),
+          opacity: 1,
+        },
+        ...props.sx,
+      }}
+    />
   );
 }

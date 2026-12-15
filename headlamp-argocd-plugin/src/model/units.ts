@@ -38,7 +38,8 @@ export function memBytes(q?: string): number {
 
 export function formatCpu(millis: number): string {
   if (millis < 1) return millis > 0 ? '<1m' : '0';
-  return millis >= 1000 ? `${(millis / 1000).toFixed(2)}` : `${Math.round(millis)}m`;
+  // Whole cores carry their unit: "3.51" next to "7m" would not say it is cores.
+  return millis >= 1000 ? `${(millis / 1000).toFixed(2)} cores` : `${Math.round(millis)}m`;
 }
 
 export function formatMem(bytes: number): string {

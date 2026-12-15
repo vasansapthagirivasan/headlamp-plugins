@@ -100,18 +100,44 @@ export function podStatus(pod: PodJson): string {
 /** How long after a container crash a running pod still counts as crash-looping. */
 const CRASH_WINDOW_MS = 10 * 60 * 1000;
 
+/** Restarts after which a container that keeps exiting cleanly counts as a restart loop. */
+const LOOP_RESTARTS = 3;
+
 /**
  * Reason of a container's last crash when it happened recently ("Error", "OOMKilled"), so a
- * crash-looping pod is not reported healthy in the minutes it runs between restarts.
+ * crash-looping pod is not reported healthy in the minutes it runs between restarts. A container
+ * that keeps exiting with code 0 is restarted all the same (Kubernetes backs it off as
+ * CrashLoopBackOff), so after a few restarts a recent clean exit counts too.
  */
 export function recentCrash(pod: PodJson, now = Date.now()): string | undefined {
   for (const c of pod.status?.containerStatuses || []) {
     const t = c.lastState?.terminated;
-    if (!t || t.reason === 'Completed' || t.exitCode === 0) continue;
+    if (!t) continue;
+    const clean = t.reason === 'Completed' || t.exitCode === 0;
+    if (clean && (c.restartCount || 0) < LOOP_RESTARTS) continue;
     const at = Date.parse(t.finishedAt || '');
-    if (!Number.isNaN(at) && now - at < CRASH_WINDOW_MS) return t.reason || `exit ${t.exitCode}`;
+    if (Number.isNaN(at) || now - at >= CRASH_WINDOW_MS) continue;
+    return clean ? 'exit code 0' : t.reason || `exit code ${t.exitCode}`;
   }
   return undefined;
+}
+
+/**
+ * Why a container has no logs yet: it never started (image pull, pending pod, init containers
+ * still running). Undefined once it has run, even if it is waiting to restart now.
+ */
+export function containerNotStarted(pod: PodJson, container: string): string | undefined {
+  const all = [
+    ...(pod.status?.containerStatuses || []),
+    ...(pod.status?.initContainerStatuses || []),
+  ];
+  const s = all.find(c => c.name === container);
+  if (!s) return pod.status?.phase === 'Pending' ? 'the pod is pending' : undefined;
+  if (s.state?.running || s.state?.terminated || s.lastState?.terminated) return undefined;
+  if ((s.restartCount || 0) > 0) return undefined;
+  const w = s.state?.waiting;
+  if (!w) return undefined;
+  return [w.reason, w.message].filter(Boolean).join(': ') || 'waiting';
 }
 
 export function podHealth(pod: PodJson, now = Date.now()): HealthStatus {
@@ -174,7 +200,7 @@ export function buildTree(app: ApplicationJson, live?: LiveObjects | null): Tree
         namespace: ns,
         health: podHealth(pod),
         healthMessage: recentCrash(pod)
-          ? `${podStatus(pod)}, restarted after ${recentCrash(pod)} in the last 10 min`
+          ? `${podStatus(pod)} · restart loop (last: ${recentCrash(pod)})`
           : podStatus(pod),
         info: podFacts(pod),
         tracked: false,

@@ -156,7 +156,7 @@ describe('suggestions', () => {
     const p = project({ destinations: [{ server: 'https://10.0.0.2:6443/', namespace: '*' }] });
     const list = clusterSuggestions(p, apps, [
       { name: 'hub', server: 'https://10.0.0.1:6443' },
-      { name: 'he', server: 'https://10.0.0.2:6443' },
+      { name: 'spoke', server: 'https://10.0.0.2:6443' },
     ]);
     expect(list.map(c => c.server || c.name)).toEqual([
       IN_CLUSTER,

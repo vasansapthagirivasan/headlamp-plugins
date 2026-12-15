@@ -19,10 +19,11 @@ import {
   FormControlLabel,
   IconButton,
   InputAdornment,
-  Switch,
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
   useTheme,
@@ -33,9 +34,11 @@ import { Link as RouterLink } from 'react-router-dom';
 import { isOperationRunning, syncPatch } from '../model/app';
 import { FieldOwner, fieldOwners, ManagedFieldsEntry, suspectChanges } from '../model/changes';
 import { usedBy } from '../model/destination';
-import { imagesOf } from '../model/health';
+import { eventCount, EventJson, eventTime, newestFirst } from '../model/events';
+import { layoutLanes, relatedIds, RelatedObject, relatedObjects } from '../model/lanes';
 import { trackingApp } from '../model/tracking';
-import { filterTree, isProblem, layoutTree, LiveObjects, Tree, TreeNode } from '../model/tree';
+import { layoutTraffic, problemsOnlyTraffic, trafficModel } from '../model/traffic';
+import { filterTree, isProblem, LiveObjects, Tree, TreeNode } from '../model/tree';
 import { ApplicationJson, KubeJson } from '../model/types';
 import { age } from '../model/units';
 import {
@@ -62,11 +65,17 @@ import {
   resourceURL,
   SyncBadge,
   TargetClusterContext,
+  Toggle,
   useAppPermission,
   useLiveCluster,
   useTargetCluster,
+  warningText,
 } from './common';
 import { LogsDialog } from './Logs';
+import { ConditionsSection, ContainersSection, EnvSection, RelatedSection } from './NodeDetails';
+import { usePodMetrics } from './Pods';
+import { COLOR, TrafficView } from './TrafficView';
+import { CATEGORY_ICON, RailSectionView } from './TreeRail';
 
 const SIZE = { w: 260, h: 60, colGap: 64, rowGap: 12 };
 const SQUARE = 14;
@@ -78,26 +87,26 @@ const NAME_CHARS = 26;
 const heightOf = (n: TreeNode) =>
   SIZE.h + (n.pods?.length ? Math.ceil(n.pods.length / PER_ROW) * (SQUARE + SQUARE_GAP) + 4 : 0);
 
-const CATEGORY_ICON: Record<string, string> = {
-  workloads: 'mdi:rocket-launch-outline',
-  networking: 'mdi:lan',
-  storage: 'mdi:database-outline',
-  config: 'mdi:file-cog-outline',
-  access: 'mdi:shield-account-outline',
-  policy: 'mdi:shield-check-outline',
-  other: 'mdi:shape-outline',
-};
-
 // ----- Remembered view settings (per browser) -----
 
 interface TreePrefs {
   collapsed: Category[];
   foldPods: boolean;
   network: boolean;
+  /** Which picture of the app: traffic (Ingress → Service → workload → pods) or the tree. */
+  view: 'traffic' | 'tree';
+  /** Moving dashes on the lines that carry traffic. */
+  animate: boolean;
 }
 
 const PREFS_KEY = 'argocd-gitops.tree';
-const DEFAULT_PREFS: TreePrefs = { collapsed: DEFAULT_COLLAPSED, foldPods: true, network: true };
+const DEFAULT_PREFS: TreePrefs = {
+  collapsed: DEFAULT_COLLAPSED,
+  foldPods: true,
+  network: true,
+  view: 'traffic',
+  animate: true,
+};
 
 function readPrefs(): TreePrefs {
   try {
@@ -196,6 +205,7 @@ function NodeCard({
   node,
   prefixes,
   selected,
+  related,
   selectedId,
   dimmed,
   onSelect,
@@ -205,6 +215,8 @@ function NodeCard({
   /** Names to drop from the start of the node's name (its parent's, the app's). */
   prefixes: string[];
   selected: boolean;
+  /** Used by, or exposing, the selected object. */
+  related?: boolean;
   selectedId: string | null;
   dimmed: boolean;
   onSelect: () => void;
@@ -215,6 +227,8 @@ function NodeCard({
   const bad = isProblem(node);
   const border = selected
     ? theme.palette.primary.main
+    : related
+    ? theme.palette.info.main
     : bad && node.health && node.health !== 'Healthy'
     ? HEALTH[node.health]?.color || theme.palette.divider
     : theme.palette.divider;
@@ -229,7 +243,7 @@ function NodeCard({
         borderStyle: group ? 'dashed' : 'solid',
         borderColor: border,
         bgcolor: 'background.paper',
-        boxShadow: selected ? 4 : 1,
+        boxShadow: selected || related ? 4 : 1,
         opacity: dimmed ? 0.35 : 1,
         transition: 'box-shadow .15s, opacity .15s',
         '&:hover': { boxShadow: 4 },
@@ -346,28 +360,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function containerLine(c: {
-  ready?: boolean;
-  restartCount?: number;
-  state?: {
-    running?: object;
-    waiting?: { reason?: string; message?: string };
-    terminated?: { reason?: string; exitCode?: number };
-  };
-}): string {
-  if (c.state?.waiting) return `Waiting: ${c.state.waiting.reason || ''}`;
-  if (c.state?.terminated)
-    return `Terminated: ${c.state.terminated.reason || ''} (exit ${c.state.terminated.exitCode})`;
-  if (c.state?.running) return c.ready ? 'Running, ready' : 'Running, not ready';
-  return 'Not started yet';
-}
-
-function Summary({ node }: { node: TreeNode }) {
+function Summary({
+  node,
+  related,
+  onOpen,
+}: {
+  node: TreeNode;
+  related: RelatedObject[];
+  onOpen: (id: string) => void;
+}) {
   const pod = node.pod;
-  const images = node.live && node.kind !== 'Pod' ? imagesOf(node.live) : [];
-  const statuses = new Map(
-    (pod?.status?.containerStatuses || []).map(s => [s.name || '', s] as const)
-  );
+  const obj = node.pod || node.live;
   return (
     <>
       <Box sx={{ display: 'grid', gridTemplateColumns: '120px 1fr', columnGap: 2, rowGap: 1.25 }}>
@@ -401,38 +404,19 @@ function Summary({ node }: { node: TreeNode }) {
         )}
         {pod?.spec?.nodeName && <Field label="Node">{pod.spec.nodeName}</Field>}
         {pod?.status?.podIP && <Field label="Pod IP">{pod.status.podIP}</Field>}
-        {(pod?.spec?.containers || []).map(c => {
-          const s = statuses.get(c.name);
-          return (
-            <Field key={c.name} label={c.name}>
-              <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>
-                {c.image}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {s ? containerLine(s) : 'Not started yet'}
-                {s?.restartCount ? ` · ${s.restartCount} restarts` : ''}
-              </Typography>
-            </Field>
-          );
-        })}
-        {images.length > 0 && (
-          <Field label="Images">
-            {images.map(i => (
-              <Typography
-                key={i}
-                variant="body2"
-                sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}
-              >
-                {i}
-              </Typography>
-            ))}
-          </Field>
-        )}
       </Box>
       {node.requiresPruning && (
         <Alert severity="warning" sx={{ mt: 2 }}>
           No longer in Git. A sync with prune deletes it.
         </Alert>
+      )}
+      <RelatedSection items={related} onOpen={onOpen} />
+      {node.kind !== 'Secret' && (
+        <>
+          <ContainersSection obj={obj} />
+          <EnvSection obj={obj} />
+          <ConditionsSection obj={obj} />
+        </>
       )}
     </>
   );
@@ -790,6 +774,8 @@ function NodeDrawer({
   home,
   appItem,
   isRoot,
+  related,
+  onOpen,
   onClose,
 }: {
   node: TreeNode;
@@ -797,6 +783,9 @@ function NodeDrawer({
   home?: AppHome;
   appItem?: Application;
   isRoot: boolean;
+  /** Objects the node uses or is exposed by, and a way to open one. */
+  related: RelatedObject[];
+  onOpen: (id: string) => void;
   onClose: () => void;
 }) {
   const cluster = React.useContext(TargetClusterContext);
@@ -811,6 +800,14 @@ function NodeDrawer({
   const [tab, setTab] = React.useState<DrawerTab>('summary');
   const [logs, setLogs] = React.useState(false);
   React.useEffect(() => setTab('summary'), [node.id]);
+  // Escape closes the panel, unless a dialog opened from it is handling the key.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   const configLike = node.kind === 'ConfigMap' || node.kind === 'Secret';
   const tabs: Array<{ id: DrawerTab; label: string }> = [
     { id: 'summary', label: 'Summary' },
@@ -829,10 +826,13 @@ function NodeDrawer({
     <Drawer
       anchor="right"
       open
-      onClose={onClose}
-      // Above Headlamp's app bar, which otherwise covers the drawer's header.
-      sx={{ zIndex: theme => Math.max(theme.zIndex.modal, theme.zIndex.appBar + 1) }}
-      PaperProps={{ sx: { width: { xs: '100%', md: 640 }, p: 2 } }}
+      // A side panel, not a modal: the tree stays clickable (another node opens right away) and
+      // dialogs opened from here (logs, sync, restart) sit above it.
+      variant="persistent"
+      PaperProps={{
+        // Above Headlamp's app bar (which sits at drawer + 1), below dialogs (modal).
+        sx: { width: { xs: '100%', md: 640 }, p: 2, zIndex: theme => theme.zIndex.drawer + 2 },
+      }}
     >
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
         <Box sx={{ color: 'text.secondary', pt: 0.5 }}>
@@ -894,7 +894,7 @@ function NodeDrawer({
           <Tab key={t.id} value={t.id} label={t.label} />
         ))}
       </Tabs>
-      {tab === 'summary' && <Summary node={node} />}
+      {tab === 'summary' && <Summary node={node} related={related} onOpen={onOpen} />}
       {tab === 'yaml' && <LiveYaml node={node} />}
       {tab === 'changes' && <NodeChanges node={node} />}
       {tab === 'events' && node.namespace && (
@@ -912,18 +912,6 @@ function NodeDrawer({
       {logs && node.pod && <LogsDialog pod={node.pod} onClose={() => setLogs(false)} />}
     </Drawer>
   );
-}
-
-interface EventJson {
-  type?: string;
-  reason?: string;
-  message?: string;
-  count?: number;
-  lastTimestamp?: string;
-  eventTime?: string;
-  /** Repeats of an events.k8s.io event: count and last time live here, not in count/lastTimestamp. */
-  series?: { count?: number; lastObservedTime?: string };
-  metadata: { uid?: string; creationTimestamp?: string };
 }
 
 /**
@@ -1008,10 +996,9 @@ function NodeEvents({ kind, name, namespace }: { kind: string; name: string; nam
       clearInterval(t);
     };
   }, [cluster, kind, name, namespace]);
-  const when = (e: EventJson) =>
-    e.series?.lastObservedTime || e.lastTimestamp || e.eventTime || e.metadata.creationTimestamp;
-  const times = (e: EventJson) => e.series?.count || e.count || 1;
-  const sorted = [...(events || [])].sort((a, b) => (when(b) || '').localeCompare(when(a) || ''));
+  const when = eventTime;
+  const times = eventCount;
+  const sorted = [...(events || [])].sort(newestFirst);
   return (
     <Box>
       {events === null && <Typography variant="body2">Loading…</Typography>}
@@ -1025,7 +1012,7 @@ function NodeEvents({ kind, name, namespace }: { kind: string; name: string; nam
           <Typography
             variant="caption"
             sx={{
-              color: e.type === 'Warning' ? 'warning.main' : 'text.secondary',
+              color: e.type === 'Warning' ? warningText : 'text.secondary',
               fontWeight: 600,
             }}
           >
@@ -1060,6 +1047,9 @@ export function ResourceTree({
   home,
   appItem,
   partial,
+  onPanel,
+  focus,
+  onOpenPods,
 }: {
   tree: Tree;
   live?: LiveObjects | null;
@@ -1067,6 +1057,12 @@ export function ResourceTree({
   /** The Application, for actions on single resources. */
   appItem?: Application;
   partial?: string;
+  /** Told when the side panel opens or closes, so the page can make room for it. */
+  onPanel?: (open: boolean) => void;
+  /** Opens the panel for this node (seq changes each time it is asked). */
+  focus?: { id: string; seq: number } | null;
+  /** Shows the Pods tab (from a workload with many pods). */
+  onOpenPods?: () => void;
 }) {
   const theme = useTheme();
   const [prefs, setPrefs] = usePrefs();
@@ -1075,6 +1071,12 @@ export function ResourceTree({
   const [zoom, setZoom] = React.useState(1);
   const [autoFit, setAutoFit] = React.useState(true);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (focus) setSelectedId(focus.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.seq]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  React.useEffect(() => () => onPanel?.(false), []);
   const box = React.useRef<HTMLDivElement>(null);
   const q = search.trim().toLowerCase();
 
@@ -1091,26 +1093,82 @@ export function ResourceTree({
     () => (problemsOnly ? filterTree(view, isProblem) : null),
     [view, problemsOnly]
   );
-  const layout = React.useMemo(
-    () => layoutTree(view, visible, SIZE, heightOf, true),
-    [view, visible]
-  );
+  const layout = React.useMemo(() => layoutLanes(view, visible, SIZE, heightOf), [view, visible]);
+  // Traffic between the objects of the whole tree relates them, even inside folded groups;
+  // the lines drawn are those between objects on screen, when asked for.
+  const links = React.useMemo(() => networkEdges(tree, tree, live), [tree, live]);
   const net = React.useMemo(
     () => (prefs.network ? networkEdges(view, tree, live) : []),
     [prefs.network, view, tree, live]
   );
-  const pos = React.useMemo(() => new Map(layout.placed.map(p => [p.node.id, p])), [layout]);
   const highlighted = React.useMemo(() => pathTo(view, selectedId), [view, selectedId]);
+  // What the selected object uses or is exposed by, outlined across the lanes.
+  const relatedList = React.useMemo(
+    () => relatedObjects(tree, links, selectedId),
+    [tree, links, selectedId]
+  );
+  const traffic = prefs.view === 'traffic';
+  const trafficFull = React.useMemo(() => trafficModel(tree, live, links), [tree, live, links]);
+  const trafficShown = React.useMemo(
+    () => (problemsOnly ? problemsOnlyTraffic(trafficFull) : trafficFull),
+    [trafficFull, problemsOnly]
+  );
+  const podNamespaces = React.useMemo(
+    () =>
+      traffic
+        ? [...new Set(trafficFull.workloads.flatMap(w => w.pods.map(p => p.namespace || '')))]
+            .filter(Boolean)
+            .sort()
+        : [],
+    [traffic, trafficFull]
+  );
+  const usage = usePodMetrics(podNamespaces);
+  const trafficLayout = React.useMemo(
+    () => layoutTraffic(trafficShown, !!usage),
+    [trafficShown, usage]
+  );
+  const relatedFull = React.useMemo(() => new Set(relatedList.map(r => r.id)), [relatedList]);
+  const related = React.useMemo(
+    () => relatedIds(view, tree, links, selectedId),
+    [view, tree, links, selectedId]
+  );
 
   // Fit the width of the tree to the box, never above 100%.
+  const canvasWidth = traffic ? trafficLayout.width : layout.width;
+  const canvasHeight = traffic ? trafficLayout.height : layout.height;
   const fit = React.useCallback(() => {
     const w = box.current?.clientWidth;
-    if (!w || !layout.width) return;
-    setZoom(Math.max(0.4, Math.min(1, (w - 32) / layout.width)));
-  }, [layout.width]);
+    if (!w || !canvasWidth) return;
+    setZoom(Math.max(0.4, Math.min(1, (w - 32) / canvasWidth)));
+  }, [canvasWidth]);
   React.useEffect(() => {
     if (autoFit) fit();
   }, [autoFit, fit]);
+  // The box narrows when the side panel opens and widens when it closes: refit then too.
+  React.useEffect(() => {
+    const el = box.current;
+    if (!autoFit || !el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [autoFit, fit]);
+  // Bring the selected card into view sideways (the box scrolls when the canvas is wider than
+  // it), once the page has made room for the panel.
+  React.useEffect(() => {
+    const root = box.current;
+    if (!root || !selectedId) return;
+    const t = setTimeout(() => {
+      const el = [...root.querySelectorAll<HTMLElement>('[data-nid]')].find(
+        e => e.dataset.nid === selectedId && e.getClientRects().length > 0
+      );
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const b = root.getBoundingClientRect();
+      if (r.left < b.left || r.right > b.right)
+        root.scrollLeft += (r.left + r.right) / 2 - (b.left + b.right) / 2;
+    }, 250);
+    return () => clearTimeout(t);
+  }, [selectedId]);
 
   const matches = (n: TreeNode): boolean =>
     !q ||
@@ -1127,8 +1185,12 @@ export function ResourceTree({
     return m;
   }, [tree]);
   const selected = selectedId ? tree.nodes.get(selectedId) : undefined;
+  const panelOpen = !!selected;
+  React.useEffect(() => {
+    onPanel?.(panelOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen]);
   const problemCount = [...tree.nodes.values()].filter(isProblem).length;
-  const groupCount = CATEGORIES.filter(c => view.nodes.has(`group:${c}`)).length;
   const allOpen = prefs.collapsed.length === 0;
 
   const onSelect = (n: TreeNode) => {
@@ -1138,6 +1200,13 @@ export function ResourceTree({
     }
     setSelectedId(n.id === selectedId ? null : n.id);
   };
+  const toggleCategory = (c: Category) =>
+    setPrefs({
+      collapsed: prefs.collapsed.includes(c)
+        ? prefs.collapsed.filter(x => x !== c)
+        : [...prefs.collapsed, c],
+    });
+  const appName = tree.nodes.get(tree.root)!.name;
 
   const edgeColor = theme.palette.mode === 'dark' ? '#5a6270' : '#b8c0cc';
   const netColor = theme.palette.info.main;
@@ -1149,6 +1218,22 @@ export function ResourceTree({
   return (
     <Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 1 }}>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={prefs.view}
+          onChange={(_, v) => v && setPrefs({ view: v })}
+          aria-label="View"
+        >
+          <ToggleButton value="traffic" sx={{ px: 1.5, gap: 0.75 }}>
+            <Icon icon="mdi:transit-connection-variant" width={18} />
+            Traffic
+          </ToggleButton>
+          <ToggleButton value="tree" sx={{ px: 1.5, gap: 0.75 }}>
+            <Icon icon="mdi:file-tree-outline" width={18} />
+            Tree
+          </ToggleButton>
+        </ToggleButtonGroup>
         <TextField
           size="small"
           placeholder="Filter by name or kind"
@@ -1165,7 +1250,7 @@ export function ResourceTree({
         />
         <FormControlLabel
           control={
-            <Switch checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} />
+            <Toggle checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} />
           }
           label={`Problems only (${problemCount})`}
         />
@@ -1200,7 +1285,49 @@ export function ResourceTree({
           </Button>
         </Box>
       </Box>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 2 }}>
+      {traffic && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 2 }}>
+          <FormControlLabel
+            control={
+              <Toggle
+                size="small"
+                checked={prefs.animate}
+                onChange={e => setPrefs({ animate: e.target.checked })}
+              />
+            }
+            label="Animate traffic"
+          />
+          {(
+            [
+              ['networking', 'Networking'],
+              ['workloads', 'Workloads'],
+              ['config', 'Config'],
+              ['secret', 'Secrets'],
+              ['storage', 'Storage'],
+              ['access', 'Access'],
+            ] as const
+          ).map(([k, label]) => (
+            <Box key={k} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+              <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: COLOR[k] }} />
+              <Typography variant="caption" color="text.secondary">
+                {label}
+              </Typography>
+            </Box>
+          ))}
+          <Typography variant="caption" color="text.secondary">
+            Moving lines carry traffic; red dashed lines lead to no ready pod.
+          </Typography>
+        </Box>
+      )}
+      <Box
+        sx={{
+          display: traffic ? 'none' : 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 1,
+          mb: 2,
+        }}
+      >
         <Typography variant="body2" color="text.secondary" sx={{ mr: 0.5 }}>
           Show:
         </Typography>
@@ -1232,7 +1359,7 @@ export function ResourceTree({
         <Divider orientation="vertical" flexItem />
         <FormControlLabel
           control={
-            <Switch
+            <Toggle
               size="small"
               checked={prefs.foldPods}
               onChange={e => setPrefs({ foldPods: e.target.checked })}
@@ -1242,7 +1369,7 @@ export function ResourceTree({
         />
         <FormControlLabel
           control={
-            <Switch
+            <Toggle
               size="small"
               checked={prefs.network}
               onChange={e => setPrefs({ network: e.target.checked })}
@@ -1250,9 +1377,9 @@ export function ResourceTree({
           }
           label="Traffic links"
         />
-        {groupCount > 0 && (
+        {layout.rail && (
           <Typography variant="caption" color="text.secondary">
-            Dashed cards are groups: click one to open it.
+            Click a section on the right to open or fold it.
           </Typography>
         )}
       </Box>
@@ -1273,11 +1400,35 @@ export function ResourceTree({
           bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.015)',
         }}
       >
-        <Box
-          sx={{ position: 'relative', width: layout.width * zoom, height: layout.height * zoom }}
-        >
+        <Box sx={{ position: 'relative', width: canvasWidth * zoom, height: canvasHeight * zoom }}>
+          {traffic && (
+            <Box
+              sx={{
+                position: 'absolute',
+                inset: 0,
+                width: canvasWidth,
+                height: canvasHeight,
+                transform: `scale(${zoom})`,
+                transformOrigin: '0 0',
+              }}
+            >
+              <TrafficView
+                model={trafficShown}
+                layout={trafficLayout}
+                appName={appName}
+                selectedId={selectedId}
+                related={relatedFull}
+                usage={usage}
+                query={q}
+                animate={prefs.animate}
+                onSelect={id => setSelectedId(id === selectedId ? null : id)}
+                onOpenPods={onOpenPods}
+              />
+            </Box>
+          )}
           <Box
             sx={{
+              display: traffic ? 'none' : 'block',
               position: 'absolute',
               inset: 0,
               width: layout.width,
@@ -1286,6 +1437,39 @@ export function ResourceTree({
               transformOrigin: '0 0',
             }}
           >
+            {layout.lanes.map(l => (
+              <Box
+                key={l.label + l.x}
+                sx={{
+                  position: 'absolute',
+                  left: l.x + 2,
+                  top: 0,
+                  height: layout.top - 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                }}
+              >
+                <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'text.secondary' }}>
+                  {l.label}
+                </Typography>
+                {l.count !== undefined && (
+                  <Box
+                    component="span"
+                    sx={{
+                      px: 0.75,
+                      borderRadius: 8,
+                      fontSize: '0.7rem',
+                      lineHeight: '18px',
+                      color: 'text.secondary',
+                      bgcolor: 'action.hover',
+                    }}
+                  >
+                    {l.count}
+                  </Box>
+                )}
+              </Box>
+            ))}
             <svg
               width={layout.width}
               height={layout.height}
@@ -1310,20 +1494,23 @@ export function ResourceTree({
                 );
               })}
               {net.map(({ from, to }) => {
-                const a = pos.get(from);
-                const b = pos.get(to);
+                const a = layout.slots.get(from);
+                const b = layout.slots.get(to);
                 if (!a || !b) return null;
-                const y1 = a.y + SIZE.h / 2;
-                const y2 = b.y + SIZE.h / 2;
-                // Same column (Ingress → Service): a loop on the right side of the cards.
+                const y1 = a.y + a.h / 2;
+                const y2 = b.y + b.h / 2;
+                // Same column (Ingress → Service in the rail): a loop on its right side.
+                // Otherwise from the facing sides: a Service in the rail points back left to the
+                // workload it sends traffic to.
+                const leftward = b.x < a.x;
+                const x1 = leftward ? a.x : a.x + a.w;
+                const x2 = leftward ? b.x + b.w : b.x;
                 const d =
                   a.x === b.x
-                    ? `M${a.x + SIZE.w},${y1} C${a.x + SIZE.w + 36},${y1} ${
-                        a.x + SIZE.w + 36
-                      },${y2} ${b.x + SIZE.w},${y2}`
-                    : `M${a.x + SIZE.w},${y1} C${(a.x + SIZE.w + b.x) / 2},${y1} ${
-                        (a.x + SIZE.w + b.x) / 2
-                      },${y2} ${b.x},${y2}`;
+                    ? `M${a.x + a.w},${y1} C${a.x + a.w + 36},${y1} ${a.x + a.w + 36},${y2} ${
+                        b.x + b.w
+                      },${y2}`
+                    : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
                 return (
                   <path
                     key={`net:${from}->${to}`}
@@ -1337,15 +1524,33 @@ export function ResourceTree({
                 );
               })}
             </svg>
+            {layout.rail?.sections.map(sec => (
+              <RailSectionView
+                key={sec.category}
+                section={sec}
+                x={layout.rail!.x}
+                prefixes={[appName]}
+                selectedId={selectedId}
+                related={related}
+                matches={matches}
+                onToggle={() => toggleCategory(sec.category)}
+                onSelect={n => setSelectedId(n.id === selectedId ? null : n.id)}
+              />
+            ))}
             {layout.placed.map(p => (
-              <Box key={p.node.id} sx={{ position: 'absolute', left: p.x, top: p.y }}>
+              <Box
+                key={p.node.id}
+                data-nid={p.node.id}
+                sx={{ position: 'absolute', left: p.x, top: p.y }}
+              >
                 <NodeCard
                   node={p.node}
                   prefixes={[
-                    tree.nodes.get(tree.root)!.name,
+                    appName,
                     p.node.parent ? view.nodes.get(p.node.parent)?.name || '' : '',
                   ]}
                   selected={p.node.id === selectedId}
+                  related={related.has(p.node.id)}
                   selectedId={selectedId}
                   dimmed={!matches(p.node)}
                   onSelect={() => onSelect(p.node)}
@@ -1356,7 +1561,7 @@ export function ResourceTree({
           </Box>
         </Box>
       </Box>
-      {prefs.network && net.length > 0 && (
+      {!traffic && prefs.network && net.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
           Dashed blue lines show traffic: Ingress → Service by backend, Service → pods by label
           selector.
@@ -1369,6 +1574,8 @@ export function ResourceTree({
           home={home}
           appItem={appItem}
           isRoot={selected.id === tree.root}
+          related={relatedList}
+          onOpen={id => setSelectedId(id)}
           onClose={() => setSelectedId(null)}
         />
       )}

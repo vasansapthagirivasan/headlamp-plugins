@@ -10,7 +10,6 @@ import {
   FormControlLabel,
   IconButton,
   LinearProgress,
-  Switch,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -26,7 +25,15 @@ import {
   podResources,
   sizingHint,
 } from '../model/units';
-import { getFromCluster, HealthBadge, ResourceLink, useTargetCluster } from './common';
+import {
+  errorText,
+  getFromCluster,
+  HealthBadge,
+  ResourceLink,
+  Toggle,
+  useTargetCluster,
+  warningText,
+} from './common';
 import { LogsDialog } from './Logs';
 
 interface PodRow {
@@ -47,14 +54,15 @@ export function podRows(tree: Tree): PodRow[] {
   return rows.sort((a, b) => a.pod.metadata.name.localeCompare(b.pod.metadata.name));
 }
 
-type Usage = Record<string, { cpu: number; mem: number }>;
+export type Usage = Record<string, { cpu: number; mem: number }>;
 
 /**
  * CPU / memory per pod from metrics.k8s.io, refreshed every 15 s. The metrics API has no watch,
  * so this polls; when metrics-server is missing or forbidden it returns null and the columns hide.
  */
-export function usePodMetrics(namespaces: string[]): Usage | null {
-  const cluster = useTargetCluster();
+export function usePodMetrics(namespaces: string[], clusterOverride?: string): Usage | null {
+  const context = useTargetCluster();
+  const cluster = clusterOverride ?? context;
   const [usage, setUsage] = React.useState<Usage | null>(null);
   const key = `${cluster}|${namespaces.join(',')}`;
   React.useEffect(() => {
@@ -291,7 +299,7 @@ function UsageFact({
       {hint && (
         <Typography
           variant="caption"
-          color={hint === 'above request' ? 'warning.main' : 'text.secondary'}
+          sx={{ color: hint === 'above request' ? warningText : 'text.secondary' }}
         >
           {hint}
         </Typography>
@@ -349,6 +357,8 @@ export function PodsTab({ tree, namespaces }: { tree: Tree; namespaces: string[]
         </Box>
       ),
       sort: (r: PodRow) => r.pod.metadata.name,
+      // The longest column: a generated pod name must not wrap over five lines.
+      cellProps: { style: { minWidth: 240 } },
     },
     {
       label: 'Status',
@@ -358,6 +368,7 @@ export function PodsTab({ tree, namespaces }: { tree: Tree; namespaces: string[]
     {
       label: 'Containers',
       getter: (r: PodRow) => <ContainerChips pod={r.pod} />,
+      cellProps: { style: { minWidth: 170 } },
     },
     {
       label: 'Restarts',
@@ -369,7 +380,7 @@ export function PodsTab({ tree, namespaces }: { tree: Tree; namespaces: string[]
         const last = lastTermination(r.pod);
         return n > 0 && last ? (
           <Tooltip title={last}>
-            <Typography variant="body2" color="error.main" sx={{ cursor: 'help' }}>
+            <Typography variant="body2" sx={{ color: errorText, cursor: 'help' }}>
               {n}
             </Typography>
           </Tooltip>
@@ -394,7 +405,11 @@ export function PodsTab({ tree, namespaces }: { tree: Tree; namespaces: string[]
           },
         ]
       : []),
-    { label: 'Node', getter: (r: PodRow) => r.pod.spec?.nodeName || '-' },
+    {
+      label: 'Node',
+      getter: (r: PodRow) => r.pod.spec?.nodeName || '-',
+      cellProps: { style: { minWidth: 130 } },
+    },
     {
       label: 'Age',
       getter: (r: PodRow) => age(r.pod.metadata.creationTimestamp),
@@ -438,7 +453,7 @@ export function PodsTab({ tree, namespaces }: { tree: Tree; namespaces: string[]
       )}
       <FormControlLabel
         control={
-          <Switch size="small" checked={byNode} onChange={e => setByNode(e.target.checked)} />
+          <Toggle size="small" checked={byNode} onChange={e => setByNode(e.target.checked)} />
         }
         label={`Group by node (${groups.filter(g => g[0]).length})`}
         sx={{ mb: 1 }}

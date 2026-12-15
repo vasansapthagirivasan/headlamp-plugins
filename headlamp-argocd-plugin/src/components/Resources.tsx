@@ -16,7 +16,6 @@ import {
   InputAdornment,
   Link as MuiLink,
   MenuItem,
-  Switch,
   TextField,
   Typography,
 } from '@mui/material';
@@ -30,7 +29,6 @@ import {
   ResourceRow,
   resourceRows,
 } from '../model/resources';
-import { buildTree } from '../model/tree';
 import { ApplicationJson } from '../model/types';
 import { ROUTES } from '../resources';
 import {
@@ -41,55 +39,12 @@ import {
   NotInstalled,
   resourceURL,
   SyncBadge,
+  Toggle,
   useApplications,
-  useLiveObjects,
 } from './common';
+import { useLiveApps } from './LiveApps';
 
 const PODS_KEY = 'headlamp-argocd-plugin.resources.pods';
-
-/** Kinds whose pods the live tree can find. */
-const POD_PARENTS = new Set([
-  'Deployment',
-  'StatefulSet',
-  'DaemonSet',
-  'ReplicaSet',
-  'Job',
-  'CronJob',
-  'Pod',
-  'Rollout',
-]);
-
-const podNamespaces = (app: ApplicationJson) =>
-  (app.status?.resources || [])
-    .filter(r => r.namespace && POD_PARENTS.has(r.kind || ''))
-    .map(r => r.namespace!);
-
-/**
- * Loads the live objects of one cluster once, for every application deploying there (one list
- * per kind and namespace, however many applications share it), and reports their pods.
- */
-function ClusterPods({
-  cluster,
-  apps,
-  onRows,
-}: {
-  cluster: string;
-  apps: ApplicationJson[];
-  onRows: (cluster: string, rows: ResourceRow[] | null) => void;
-}) {
-  const nsKey = [...new Set(apps.flatMap(podNamespaces))].sort().join(',');
-  const namespaces = React.useMemo(() => (nsKey ? nsKey.split(',') : []), [nsKey]);
-  const { loaders, live } = useLiveObjects(namespaces, cluster);
-  React.useEffect(() => {
-    if (!namespaces.length) onRows(cluster, []);
-    else
-      onRows(
-        cluster,
-        live ? apps.flatMap(app => podResourceRows(app, buildTree(app, live))) : null
-      );
-  }, [cluster, apps, live, namespaces.length, onRows]);
-  return <>{loaders}</>;
-}
 
 function Select({
   label,
@@ -144,12 +99,6 @@ export function ResourceList() {
       // Not remembered; still works for this page.
     }
   };
-  const [podsByCluster, setPodsByCluster] = React.useState<Record<string, ResourceRow[] | null>>(
-    {}
-  );
-  const onPods = React.useCallback((cluster: string, list: ResourceRow[] | null) => {
-    setPodsByCluster(prev => (prev[cluster] === list ? prev : { ...prev, [cluster]: list }));
-  }, []);
   const tracked = React.useMemo(() => resourceRows((apps || []) as ApplicationJson[]), [apps]);
   const known = React.useMemo<KnownCluster[]>(
     () =>
@@ -161,21 +110,23 @@ export function ResourceList() {
   );
   const viewed = Utils.getCluster() || '';
   const set = (p: ResourceFilter) => setFilter(f => ({ ...f, ...p }));
-  // Applications by the Headlamp cluster they deploy to; others' pods cannot be read.
-  const podSources = React.useMemo(() => {
-    const by = new Map<string, ApplicationJson[]>();
-    if (showPods)
-      for (const app of (apps || []) as ApplicationJson[]) {
-        const cluster = destinationCluster(app.spec?.destination, viewed, known).cluster;
-        if (cluster) by.set(cluster, [...(by.get(cluster) || []), app]);
-      }
-    return [...by.entries()].map(([cluster, list]) => ({ cluster, apps: list }));
-  }, [showPods, apps, viewed, known]);
-  const pods = React.useMemo(
-    () => podSources.flatMap(({ cluster }) => podsByCluster[cluster] || []),
-    [podSources, podsByCluster]
+  // Pods are read from the cluster each application deploys to; others' cannot be read.
+  const liveItems = React.useMemo(
+    () => ((apps || []) as ApplicationJson[]).map(app => ({ app, home: viewed })),
+    [apps, viewed]
   );
-  const podsLoading = podSources.some(({ cluster }) => !podsByCluster[cluster]);
+  const { loaders, liveOf } = useLiveApps(liveItems, showPods, false);
+  const states = liveItems.map(({ app }) => ({ app, live: liveOf(app) }));
+  const podsLoading = states.some(s => s.live.state === 'loading');
+  const podKey = states.map(s => (s.live.state === 'ready' ? 'r' : s.live.state)).join('');
+  const pods = React.useMemo(
+    () =>
+      states.flatMap(({ app, live }) =>
+        live.state === 'ready' ? podResourceRows(app, live.tree) : []
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveOf, podKey]
+  );
   const rows = React.useMemo(() => [...tracked, ...pods], [tracked, pods]);
   const shown = React.useMemo(() => rows.filter(r => matchesResource(r, filter)), [rows, filter]);
 
@@ -200,9 +151,7 @@ export function ResourceList() {
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 } }}>
-      {podSources.map(({ cluster, apps: list }) => (
-        <ClusterPods key={cluster} cluster={cluster} apps={list} onRows={onPods} />
-      ))}
+      {loaders}
       <Typography variant="h4" component="h1" sx={{ mb: 1 }}>
         Resources
       </Typography>
@@ -258,7 +207,7 @@ export function ResourceList() {
           {showPods && <MenuItem value="Unhealthy">Unhealthy pods ({unhealthy})</MenuItem>}
         </TextField>
         <FormControlLabel
-          control={<Switch checked={showPods} onChange={e => togglePods(e.target.checked)} />}
+          control={<Toggle checked={showPods} onChange={e => togglePods(e.target.checked)} />}
           label="Show pods"
           title="Pods are not tracked by Argo CD; this reads them live from each destination cluster"
         />
@@ -331,6 +280,7 @@ export function ResourceList() {
               );
             },
             sort: (r: ResourceRow) => r.name,
+            cellProps: { style: { minWidth: 240 } },
           },
           {
             label: 'Namespace',
@@ -350,6 +300,7 @@ export function ResourceList() {
               </MuiLink>
             ),
             sort: (r: ResourceRow) => r.app.metadata.name,
+            cellProps: { style: { minWidth: 200 } },
           },
           {
             label: 'Sync',

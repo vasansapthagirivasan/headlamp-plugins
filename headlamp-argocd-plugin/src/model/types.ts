@@ -49,6 +49,9 @@ export interface AppSource {
     valueFiles?: string[];
     releaseName?: string;
     parameters?: Array<{ name: string; value: string }>;
+    /** Inline values, as a YAML string or as an object. */
+    values?: string;
+    valuesObject?: Record<string, unknown>;
   };
   kustomize?: { namePrefix?: string; images?: string[] };
   directory?: { recurse?: boolean };
@@ -85,6 +88,7 @@ export interface SyncResultResource {
   name?: string;
   status?: string;
   message?: string;
+  hookType?: string;
   hookPhase?: string;
   syncPhase?: string;
 }
@@ -116,6 +120,8 @@ export interface ApplicationJson extends KubeJson {
     sources?: AppSource[];
     destination?: AppDestination;
     syncPolicy?: SyncPolicy;
+    /** Free name / value pairs Argo CD shows as "Info" (links, owners, release notes…). */
+    info?: Array<{ name?: string; value?: string }>;
   };
   operation?: object;
   status?: {
@@ -174,6 +180,19 @@ export interface PodJson extends KubeJson {
     reason?: string;
     podIP?: string;
     containerStatuses?: Array<{
+      name?: string;
+      ready?: boolean;
+      restartCount?: number;
+      state?: {
+        waiting?: { reason?: string; message?: string };
+        terminated?: { reason?: string; exitCode?: number };
+        running?: object;
+      };
+      lastState?: {
+        terminated?: { reason?: string; exitCode?: number; finishedAt?: string };
+      };
+    }>;
+    initContainerStatuses?: Array<{
       name?: string;
       ready?: boolean;
       restartCount?: number;
