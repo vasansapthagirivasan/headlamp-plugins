@@ -1,0 +1,61 @@
+# Artifact Hub metadata of the Platform Engineering Toolkit plugin. The release workflow updates
+# version, createdAt, archive-url and archive-checksum when a tag named pet-v<version> is pushed.
+version: 0.1.0
+name: headlamp-platform-engineering-toolkit
+displayName: Platform Engineering Toolkit
+createdAt: "2026-12-24T22:05:00Z"
+description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture, Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
+license: Apache-2.0
+category: monitoring-logging
+homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-platform-engineering-toolkit
+keywords:
+  - headlamp
+  - headlamp-plugin
+  - kubernetes
+  - platform-engineering
+  - pod-inspector
+  - service-topology
+  - networkpolicy
+  - gateway-api
+  - dependency-graph
+  - drift
+  - pvc
+  - certificates
+  - cert-manager
+  - topology
+provider:
+  name: Sapthagirivasan Ganessane
+links:
+  - name: Source code
+    url: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-platform-engineering-toolkit
+  - name: Issues
+    url: https://github.com/vasansapthagirivasan/headlamp-plugins/issues
+screenshots:
+  - title: Overview
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/overview.jpg
+  - title: Dependency map and impact analysis
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/dependencies.jpg
+install: |
+  ## Headlamp desktop
+
+  Open **Plugin Catalog** in Headlamp, search for "Platform Engineering Toolkit" and install it, then reload Headlamp.
+
+  ## Headlamp in-cluster
+
+  Add the plugin to the plugin manager of the Headlamp Helm chart:
+
+  ```yaml
+  pluginsManager:
+    enabled: true
+    configContent: |
+      plugins:
+        - name: headlamp-platform-engineering-toolkit
+          source: https://artifacthub.io/packages/headlamp/vasansapthagirivasan-headlamp-plugins/headlamp-platform-engineering-toolkit
+  ```
+
+  The plugin is read-only. Grant users the ClusterRole in deploy/rbac.yaml of the source repository (get / list on workloads, networking, storage, Gateway API and cert-manager; Secrets and nodes/proxy are optional).
+annotations:
+  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/pet-v0.1.0/headlamp-platform-engineering-toolkit-0.1.0.tar.gz
+  headlamp/plugin/archive-checksum: sha256:9a0c59c6165b9069b7274f5e3d2b4dc18607b79e0f680c3590a70dd258c47287
+  headlamp/plugin/version-compat: '>=0.30.0'
+  headlamp/plugin/distro-compat: in-cluster,web,desktop
