@@ -1,9 +1,9 @@
 # Artifact Hub metadata of the Node Resource Allocation plugin. The release workflow updates
 # version, createdAt, archive-url and archive-checksum when a tag named nra-v<version> is pushed.
-version: 0.3.0
+version: 0.4.0
 name: headlamp-node-resource-allocation
 displayName: Node Resource Allocation
-createdAt: "2026-12-24T09:51:28Z"
+createdAt: "2026-12-24T20:42:38Z"
 description: 'Node capacity for Headlamp: CPU, memory and GPU requests vs. real usage per node and workload, a replica planner with fragmentation and node-pool breakdown, OOMKilled and eviction risk, and a scheduler pre-check that explains why Pending pods do not schedule. Read-only, no backend.'
 license: Apache-2.0
 category: monitoring-logging
@@ -56,7 +56,7 @@ install: |
 
   The plugin is read-only. Grant users `get, list` on nodes, pods, events and metrics.k8s.io; see deploy/rbac.yaml in the source repository.
 annotations:
-  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/nra-v0.3.0/headlamp-node-resource-allocation-0.3.0.tar.gz
-  headlamp/plugin/archive-checksum: sha256:93a07927120c86f9fc2cf213bed4de0ed4cd2dae1e925f3cca1c217e0bfa212c
+  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/nra-v0.4.0/headlamp-node-resource-allocation-0.4.0.tar.gz
+  headlamp/plugin/archive-checksum: sha256:f7101d80ca443ad82a24a599c9d0de1bc76e58dafe8fac04e206ffeb92c4b204
   headlamp/plugin/version-compat: '>=0.30.0'
   headlamp/plugin/distro-compat: in-cluster,web,desktop
