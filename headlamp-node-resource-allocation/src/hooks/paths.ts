@@ -1,0 +1,27 @@
+/**
+ * Every API path the plugin polls. Lists carry resourceVersion=0 so the API server answers from
+ * its watch cache instead of a quorum read from etcd: on a 100-node cluster the 30 s pod list is
+ * the plugin's heaviest call, and a dashboard does not need linearizable reads.
+ */
+const list = (base: string, params: Record<string, string> = {}): string =>
+  `${base}?${new URLSearchParams({ ...params, resourceVersion: '0' })}`;
+
+export const PATHS = {
+  nodes: list('/api/v1/nodes'),
+  /** Terminal Pods never count toward node requests, so they are filtered server-side. */
+  activePods: list('/api/v1/pods', {
+    fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed',
+  }),
+  /** Failed Pods (evictions keep their status until Pod GC); used by the Reliability page only. */
+  failedPods: list('/api/v1/pods', { fieldSelector: 'status.phase=Failed' }),
+  nodePods: (node: string) => list('/api/v1/pods', { fieldSelector: `spec.nodeName=${node}` }),
+  node: (node: string) => `/api/v1/nodes/${encodeURIComponent(node)}`,
+  failedScheduling: list('/api/v1/events', { fieldSelector: 'reason=FailedScheduling' }),
+  podEvents: (namespace: string, name: string) =>
+    list(`/api/v1/namespaces/${encodeURIComponent(namespace)}/events`, {
+      fieldSelector: `involvedObject.name=${name}`,
+    }),
+  nodeMetrics: '/apis/metrics.k8s.io/v1beta1/nodes',
+  nodeMetric: (node: string) => `/apis/metrics.k8s.io/v1beta1/nodes/${encodeURIComponent(node)}`,
+  podMetrics: '/apis/metrics.k8s.io/v1beta1/pods',
+};

@@ -1,0 +1,66 @@
+{
+  "name": "headlamp-node-resource-allocation",
+  "version": "0.3.0",
+  "description": "Node capacity for Headlamp: CPU, memory and GPU requests vs. real usage per node, workload right-sizing signals, a replica planner, OOMKilled and eviction risk, and why Pending pods do not schedule. Read-only.",
+  "keywords": [
+    "headlamp",
+    "headlamp-plugin",
+    "kubernetes",
+    "capacity",
+    "resource-allocation",
+    "requests",
+    "limits",
+    "scheduling",
+    "right-sizing",
+    "oomkilled"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vasansapthagirivasan/headlamp-plugins.git",
+    "directory": "headlamp-node-resource-allocation"
+  },
+  "homepage": "https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-node-resource-allocation#readme",
+  "bugs": {
+    "url": "https://github.com/vasansapthagirivasan/headlamp-plugins/issues"
+  },
+  "engines": {
+    "node": ">=20.11.1",
+    "npm": ">=10.0.0"
+  },
+  "headlamp": {
+    "minVersion": "0.30.0",
+    "extraDist": {
+      "LICENSE": "LICENSE",
+      "NOTICE": "NOTICE"
+    }
+  },
+  "scripts": {
+    "icons": "node scripts/build-icons.mjs",
+    "start": "npm run icons && headlamp-plugin start",
+    "build": "npm run icons && headlamp-plugin build",
+    "package": "npm run build && headlamp-plugin package",
+    "check": "npm run icons && npm run format:check && npm run tsc && npm run lint && npm test",
+    "format": "prettier --write src scripts README.md CHANGELOG.md",
+    "format:check": "prettier --check src scripts README.md CHANGELOG.md",
+    "tsc": "headlamp-plugin tsc",
+    "lint": "headlamp-plugin lint",
+    "lint-fix": "headlamp-plugin lint --fix",
+    "test": "headlamp-plugin test"
+  },
+  "devDependencies": {
+    "@iconify-json/mdi": "^1.2.3",
+    "@kinvolk/headlamp-plugin": "^0.14.0"
+  },
+  "overrides": {
+    "typescript": "5.6.2"
+  },
+  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
+  "eslintConfig": {
+    "extends": [
+      "@headlamp-k8s",
+      "prettier",
+      "plugin:jsx-a11y/recommended"
+    ]
+  }
+}

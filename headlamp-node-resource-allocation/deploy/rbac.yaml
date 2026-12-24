@@ -1,0 +1,55 @@
+# Read-only permissions for the Node Resource Allocation Headlamp plugin.
+#
+# Headlamp sends every request with the signed-in user's own credentials, so bind this role to
+# the USERS or GROUPS who use the plugin (not to Headlamp's service account, unless Headlamp runs
+# with a shared service-account token).
+#
+# Nothing here can create, change or delete anything. Deliberately NOT requested:
+#   nodes/proxy (kubelet/cAdvisor access: equivalent to exec on every node), secrets, pods/exec.
+#
+# Degradation when a rule is missing:
+#   events                -> scheduler messages fall back to the Pod's PodScheduled condition
+#   metrics.k8s.io        -> requests/limits still shown; usage, efficiency, eviction exposure and
+#                            near-limit checks marked unavailable
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-node-resource-allocation-reader
+  labels:
+    app.kubernetes.io/name: headlamp-node-resource-allocation
+rules:
+  # Nodes: allocatable, capacity, labels (pools, zones), taints, conditions.
+  - apiGroups: ['']
+    resources: ['nodes']
+    verbs: ['get', 'list']
+  # Pods in all namespaces: requests, limits, status (OOMKilled, evictions, resize).
+  - apiGroups: ['']
+    resources: ['pods']
+    verbs: ['get', 'list']
+  # FailedScheduling and per-Pod events for the Pending Pods page.
+  - apiGroups: ['']
+    resources: ['events']
+    verbs: ['get', 'list']
+  - apiGroups: ['events.k8s.io']
+    resources: ['events']
+    verbs: ['get', 'list']
+  # metrics-server: actual usage. Optional.
+  - apiGroups: ['metrics.k8s.io']
+    resources: ['nodes', 'pods']
+    verbs: ['get', 'list']
+---
+# Example binding to a group from your identity provider. Edit before applying.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-node-resource-allocation-reader
+  labels:
+    app.kubernetes.io/name: headlamp-node-resource-allocation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: headlamp-node-resource-allocation-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: platform-engineers

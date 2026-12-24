@@ -1,0 +1,227 @@
+/**
+ * Rolls Pods up into the workloads that own them, without listing ReplicaSets or Jobs:
+ * a ReplicaSet named "<deploy>-<pod-template-hash>" belongs to Deployment <deploy>, and a Job
+ * named "<cronjob>-<minutes since epoch>" belongs to CronJob <cronjob>.
+ */
+import { PodRow } from './adapters';
+import { countsTowardNode, isPending, Usage } from './aggregate';
+import { podResources } from './podResources';
+import { QoS, qosOf } from './qos';
+import { percent } from './quantity';
+
+export interface WorkloadRef {
+  kind: string;
+  name: string;
+}
+
+// CronJob Jobs are "<cronjob>-<scheduled time in minutes since epoch>": accepts "tick-29412345",
+// rejects "backup-v2". https://regex101.com/?regex=%5E%28.%2B%29-%28%5Cd%7B8%2C10%7D%29%24&testString=tick-29412345
+const CRONJOB_JOB_RE = /^(.+)-(\d{8,10})$/;
+const MS_PER_MINUTE = 60_000;
+/** 2015-01-01 in minutes since epoch: CronJobs (2016+) cannot have scheduled earlier. */
+const EARLIEST_SCHEDULE_MIN = 23_667_840;
+const SCHEDULE_SLACK_MIN = 60 * 24 * 366;
+
+/**
+ * Minutes-since-epoch from a plausible schedule window. Keeps date-stamped manual Jobs such as
+ * "backup-20241201" (20,241,201 is in 1808 as minutes) from being mistaken for CronJob runs.
+ */
+export function isScheduledTime(minutes: number, nowMs: number = Date.now()): boolean {
+  return minutes >= EARLIEST_SCHEDULE_MIN && minutes <= nowMs / MS_PER_MINUTE + SCHEDULE_SLACK_MIN;
+}
+
+export function ownerOf(pod: PodRow): WorkloadRef {
+  const o = pod.owner;
+  if (!o) return { kind: 'Pod', name: pod.name };
+  if (o.kind === 'ReplicaSet') {
+    const hash = pod.labels?.['pod-template-hash'];
+    if (hash && o.name.endsWith(`-${hash}`)) {
+      return { kind: 'Deployment', name: o.name.slice(0, -(hash.length + 1)) };
+    }
+    return o;
+  }
+  if (o.kind === 'Job') {
+    const m = CRONJOB_JOB_RE.exec(o.name);
+    return m && isScheduledTime(Number(m[2])) ? { kind: 'CronJob', name: m[1] } : o;
+  }
+  // Static (mirror) pods are owned by their Node.
+  if (o.kind === 'Node') return { kind: 'Static pod', name: pod.name };
+  return o;
+}
+
+export interface WorkloadRow {
+  key: string;
+  kind: string;
+  name: string;
+  namespace: string;
+  pods: number;
+  running: number;
+  pending: number;
+  /** Distinct nodes the scheduled pods run on. */
+  nodes: number;
+  cpuRequest: number;
+  cpuLimit: number;
+  memoryRequest: number;
+  memoryLimit: number;
+  /** null when no pod of this workload has metrics. */
+  cpuUsage: number | null;
+  memoryUsage: number | null;
+  /** usage / requests; null without requests or metrics. Above 100 = using more than requested. */
+  cpuEfficiency: number | null;
+  memoryEfficiency: number | null;
+  /** Share of cluster allocatable this workload's requests hold. */
+  cpuShare: number | null;
+  memoryShare: number | null;
+  podsWithoutRequests: number;
+  qos: Record<QoS, number>;
+  /** Requests of the pods that HAD a metrics sample: the efficiency denominator. */
+  sampledCpuRequest: number;
+  sampledMemoryRequest: number;
+  sampledPods: number;
+}
+
+function emptyRow(key: string, kind: string, name: string, namespace: string): WorkloadRow {
+  return {
+    key,
+    kind,
+    name,
+    namespace,
+    pods: 0,
+    running: 0,
+    pending: 0,
+    nodes: 0,
+    cpuRequest: 0,
+    cpuLimit: 0,
+    memoryRequest: 0,
+    memoryLimit: 0,
+    cpuUsage: null,
+    memoryUsage: null,
+    cpuEfficiency: null,
+    memoryEfficiency: null,
+    cpuShare: null,
+    memoryShare: null,
+    podsWithoutRequests: 0,
+    qos: { Guaranteed: 0, Burstable: 0, BestEffort: 0 },
+    sampledCpuRequest: 0,
+    sampledMemoryRequest: 0,
+    sampledPods: 0,
+  };
+}
+
+function finish(
+  row: WorkloadRow,
+  nodes: Set<string>,
+  alloc: { cpu: number; memory: number }
+): WorkloadRow {
+  row.nodes = nodes.size;
+  // Only pods with a sample on both sides of the ratio, so new pods cannot skew it.
+  row.cpuEfficiency = row.cpuUsage === null ? null : percent(row.cpuUsage, row.sampledCpuRequest);
+  row.memoryEfficiency =
+    row.memoryUsage === null ? null : percent(row.memoryUsage, row.sampledMemoryRequest);
+  row.cpuShare = percent(row.cpuRequest, alloc.cpu);
+  row.memoryShare = percent(row.memoryRequest, alloc.memory);
+  return row;
+}
+
+type Grouper = (pod: PodRow) => { key: string; kind: string; name: string; namespace: string };
+
+function rollup(
+  pods: PodRow[],
+  usage: Map<string, Usage> | null,
+  alloc: { cpu: number; memory: number },
+  group: Grouper
+): WorkloadRow[] {
+  const rows = new Map<string, WorkloadRow>();
+  const nodes = new Map<string, Set<string>>();
+  for (const pod of pods) {
+    const scheduled = countsTowardNode(pod);
+    const pending = isPending(pod);
+    if (!scheduled && !pending) continue; // finished pods hold nothing
+    const g = group(pod);
+    const row = rows.get(g.key) ?? emptyRow(g.key, g.kind, g.name, g.namespace);
+    rows.set(g.key, row);
+    row.pods++;
+    row.qos[qosOf(pod)]++;
+    if (pending) {
+      row.pending++;
+      continue; // not allocated anywhere yet
+    }
+    if (pod.phase === 'Running') row.running++;
+    const r = podResources(pod.spec, pod.status);
+    row.cpuRequest += r.cpuRequest.value;
+    row.cpuLimit += r.cpuLimit.value;
+    row.memoryRequest += r.memoryRequest.value;
+    row.memoryLimit += r.memoryLimit.value;
+    if (!r.cpuRequest.defined || !r.memoryRequest.defined) row.podsWithoutRequests++;
+    const set = nodes.get(g.key) ?? new Set<string>();
+    set.add(pod.spec!.nodeName!);
+    nodes.set(g.key, set);
+    const u = usage?.get(`${pod.namespace}/${pod.name}`);
+    if (u) {
+      row.cpuUsage = (row.cpuUsage ?? 0) + u.cpuMilli;
+      row.memoryUsage = (row.memoryUsage ?? 0) + u.memoryBytes;
+      row.sampledCpuRequest += r.cpuRequest.value;
+      row.sampledMemoryRequest += r.memoryRequest.value;
+      row.sampledPods++;
+    }
+  }
+  return [...rows.values()].map(row => finish(row, nodes.get(row.key) ?? new Set(), alloc));
+}
+
+export function aggregateWorkloads(
+  pods: PodRow[],
+  usage: Map<string, Usage> | null,
+  alloc: { cpu: number; memory: number }
+): WorkloadRow[] {
+  return rollup(pods, usage, alloc, pod => {
+    const o = ownerOf(pod);
+    return {
+      key: `${pod.namespace}/${o.kind}/${o.name}`,
+      kind: o.kind,
+      name: o.name,
+      namespace: pod.namespace,
+    };
+  });
+}
+
+export function aggregateNamespaces(
+  pods: PodRow[],
+  usage: Map<string, Usage> | null,
+  alloc: { cpu: number; memory: number }
+): WorkloadRow[] {
+  return rollup(pods, usage, alloc, pod => ({
+    key: pod.namespace,
+    kind: 'Namespace',
+    name: pod.namespace,
+    namespace: pod.namespace,
+  }));
+}
+
+export function kindCounts(rows: WorkloadRow[]): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+export type EfficiencyBand = 'idle' | 'low' | 'healthy' | 'over' | 'unknown';
+
+/** How well requests match real use. "over" = using more than requested (throttling/eviction risk). */
+export function efficiencyBand(pct: number | null): EfficiencyBand {
+  if (pct === null || Number.isNaN(pct)) return 'unknown';
+  if (pct < 10) return 'idle';
+  if (pct < 40) return 'low';
+  if (pct <= 100) return 'healthy';
+  return 'over';
+}
+
+/** Kubernetes route names in Headlamp's router for each workload kind (exact keys). */
+export const KIND_ROUTE: Record<string, string> = {
+  Deployment: 'Deployment',
+  StatefulSet: 'StatefulSet',
+  DaemonSet: 'DaemonSet',
+  Job: 'Job',
+  CronJob: 'CronJob',
+  ReplicaSet: 'ReplicaSet',
+  Pod: 'Pod',
+  'Static pod': 'Pod',
+};
