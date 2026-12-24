@@ -1,0 +1,68 @@
+# Push a tag "pet-v<version>" (matching headlamp-platform-engineering-toolkit/package.json) to publish the plugin tarball.
+name: platform-engineering-toolkit release
+
+on:
+  push:
+    tags: ['pet-v*']
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: headlamp-platform-engineering-toolkit
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: headlamp-platform-engineering-toolkit/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - name: Check the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "pet-v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != pet-v${version}"; exit 1; }
+      - run: npm run package
+      - name: Checksum
+        run: sha256sum headlamp-platform-engineering-toolkit-*.tar.gz | tee checksum.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Platform Engineering Toolkit plugin ${{ github.ref_name }}
+          files: |
+            headlamp-platform-engineering-toolkit/headlamp-platform-engineering-toolkit-*.tar.gz
+            headlamp-platform-engineering-toolkit/checksum.txt
+          generate_release_notes: true
+          # Only versions with a suffix (pet-v1.2.0-rc.1) are pre-releases; the tag prefix has a dash too.
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
+
+      # Point Artifact Hub at the new release, so the Headlamp plugin catalog offers it.
+      - name: Update Artifact Hub metadata on master
+        if: ${{ !contains(github.ref_name, '-rc') && !contains(github.ref_name, '-beta') && !contains(github.ref_name, '-alpha') }}
+        working-directory: .
+        run: |
+          version="${GITHUB_REF_NAME#pet-v}"
+          file="headlamp-platform-engineering-toolkit-${version}.tar.gz"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${file}"
+          sum="$(sha256sum "headlamp-platform-engineering-toolkit/${file}" | cut -d' ' -f1)"
+          git fetch origin master
+          git checkout master
+          f=headlamp-platform-engineering-toolkit/artifacthub-pkg.yml
+          # Not listed on Artifact Hub yet: nothing to point at the release.
+          [ -f "$f" ] || { echo "no $f"; exit 0; }
+          sed -i -E \
+            -e "s|^version: .*|version: ${version}|" \
+            -e "s|^createdAt: .*|createdAt: \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"|" \
+            -e "s|(headlamp/plugin/archive-url: ).*|\\1${url}|" \
+            -e "s|(headlamp/plugin/archive-checksum: ).*|\\1sha256:${sum}|" "$f"
+          git diff --stat
+          if git diff --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "headlamp-platform-engineering-toolkit: Artifact Hub metadata for ${version}"
+          git push origin master

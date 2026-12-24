@@ -1,0 +1,29 @@
+name: platform-engineering-toolkit CI
+
+on:
+  push:
+    branches: [master, main]
+    paths: ['headlamp-platform-engineering-toolkit/**', '.github/workflows/pet-*.yml']
+  pull_request:
+    paths: ['headlamp-platform-engineering-toolkit/**', '.github/workflows/pet-*.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: headlamp-platform-engineering-toolkit
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: headlamp-platform-engineering-toolkit/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

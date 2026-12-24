@@ -1,0 +1,108 @@
+# RBAC for the Platform Engineering Toolkit Headlamp plugin.
+#
+# The plugin is read-only: it issues GET/LIST requests through Headlamp with the signed-in
+# user's own credentials. Nothing here grants create, update, patch, delete, exec or watch.
+#
+# 1. headlamp-platform-toolkit-viewer   (required)  everything except Secrets and kubelet stats
+# 2. headlamp-platform-toolkit-secrets  (optional)  Secret names for broken-reference checks and
+#                                                   kubernetes.io/tls certificates for expiry
+# 3. headlamp-platform-toolkit-volume-usage (optional) kubelet /stats/summary for PVC usage
+#
+# Bind the roles to your users or groups. The bindings at the end are examples: replace the
+# group name before applying.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-platform-toolkit-viewer
+  labels:
+    app.kubernetes.io/name: headlamp-platform-engineering-toolkit
+rules:
+  - apiGroups: ['']
+    resources:
+      - pods
+      - services
+      - nodes
+      - namespaces
+      - configmaps # listed as metadata only (names, labels): values are never requested
+      - serviceaccounts
+      - persistentvolumeclaims
+      - persistentvolumes
+      - events
+    verbs: ['get', 'list']
+  - apiGroups: ['discovery.k8s.io']
+    resources: ['endpointslices']
+    verbs: ['get', 'list']
+  - apiGroups: ['apps']
+    resources: ['deployments', 'replicasets', 'statefulsets', 'daemonsets']
+    verbs: ['get', 'list']
+  - apiGroups: ['batch']
+    resources: ['jobs', 'cronjobs']
+    verbs: ['get', 'list']
+  - apiGroups: ['autoscaling']
+    resources: ['horizontalpodautoscalers']
+    verbs: ['get', 'list']
+  - apiGroups: ['policy']
+    resources: ['poddisruptionbudgets']
+    verbs: ['get', 'list']
+  - apiGroups: ['networking.k8s.io']
+    resources: ['ingresses', 'ingressclasses', 'networkpolicies']
+    verbs: ['get', 'list']
+  - apiGroups: ['gateway.networking.k8s.io'] # optional API: missing CRDs are handled
+    resources: ['gateways', 'gatewayclasses', 'httproutes', 'grpcroutes']
+    verbs: ['get', 'list']
+  - apiGroups: ['storage.k8s.io']
+    resources: ['storageclasses', 'csidrivers', 'csinodes', 'volumeattachments']
+    verbs: ['get', 'list']
+  - apiGroups: ['cert-manager.io'] # optional API: missing CRDs are handled
+    resources: ['certificates', 'issuers', 'clusterissuers', 'certificaterequests']
+    verbs: ['get', 'list']
+  - apiGroups: ['metrics.k8s.io'] # optional: container CPU / memory usage
+    resources: ['pods']
+    verbs: ['get', 'list']
+---
+# Optional. The plugin requests generic Secrets as PartialObjectMetadataList (names and labels
+# only) and kubernetes.io/tls Secrets in full, keeping only tls.crt / ca.crt: the private key
+# is discarded as the response arrives and is never stored, shown or logged.
+# Note that Kubernetes RBAC cannot restrict "list secrets" to metadata: anyone holding this role
+# can read Secret values with other tools. Grant it only to users who may already read Secrets.
+# Without it, Secret references show as "not verified" and certificate expiry comes from
+# cert-manager status only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-platform-toolkit-secrets
+  labels:
+    app.kubernetes.io/name: headlamp-platform-engineering-toolkit
+rules:
+  - apiGroups: ['']
+    resources: ['secrets']
+    verbs: ['list']
+---
+# Optional. "Load volume usage" on the Storage page reads each node's kubelet /stats/summary
+# through the API server. nodes/proxy is powerful (it reaches every kubelet endpoint): grant it
+# to cluster operators only. Without it, the rest of the Storage module works unchanged.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-platform-toolkit-volume-usage
+  labels:
+    app.kubernetes.io/name: headlamp-platform-engineering-toolkit
+rules:
+  - apiGroups: ['']
+    resources: ['nodes/proxy']
+    verbs: ['get']
+---
+# Example bindings: replace "platform-engineers" with your group (or use kind: User).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-platform-toolkit-viewer
+subjects:
+  - kind: Group
+    name: platform-engineers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: headlamp-platform-toolkit-viewer
+  apiGroup: rbac.authorization.k8s.io

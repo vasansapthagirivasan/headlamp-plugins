@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tar.gz
+.headlamp-plugin/
+.eslintcache
+storybook-static/
+coverage/
+.claude/

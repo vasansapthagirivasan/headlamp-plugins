@@ -1,0 +1,28 @@
+Platform Engineering Toolkit plugin for Headlamp
+Copyright 2026 The headlamp-platform-engineering-toolkit authors
+
+Licensed under the Apache License, Version 2.0 (see the LICENSE file).
+
+This is an independent project. It is not affiliated with, endorsed by or
+sponsored by the Headlamp project, the Kubernetes project, the Cloud Native
+Computing Foundation or The Linux Foundation. Kubernetes and Headlamp are
+trademarks of their respective owners; they are used only to identify the
+software this plugin works with.
+
+-------------------------------------------------------------------------------
+Third-party components included in this plugin
+-------------------------------------------------------------------------------
+
+* Headlamp plugin template (src/headlamp-plugin.d.ts and the plugin scaffold)
+  Copyright The Kubernetes Authors
+  Licensed under the Apache License, Version 2.0
+  https://github.com/kubernetes-sigs/headlamp
+
+* scripts/build-icons.mjs and src/common/icons.ts
+  Adapted from https://github.com/batuhancikrikci/headlamp-plugins
+  Licensed under the Apache License, Version 2.0
+
+* Material Design Icons (icon data bundled into main.js)
+  Copyright Pictogrammers
+  Licensed under the Apache License, Version 2.0
+  https://github.com/Templarian/MaterialDesign
