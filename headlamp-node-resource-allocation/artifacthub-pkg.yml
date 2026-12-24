@@ -1,0 +1,62 @@
+# Artifact Hub metadata of the Node Resource Allocation plugin. The release workflow updates
+# version, createdAt, archive-url and archive-checksum when a tag named nra-v<version> is pushed.
+version: 0.3.0
+name: headlamp-node-resource-allocation
+displayName: Node Resource Allocation
+createdAt: "2026-12-24T09:51:28Z"
+description: 'Node capacity for Headlamp: CPU, memory and GPU requests vs. real usage per node and workload, a replica planner with fragmentation and node-pool breakdown, OOMKilled and eviction risk, and a scheduler pre-check that explains why Pending pods do not schedule. Read-only, no backend.'
+license: Apache-2.0
+category: monitoring-logging
+homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-node-resource-allocation
+keywords:
+  - headlamp
+  - headlamp-plugin
+  - kubernetes
+  - capacity
+  - resource-allocation
+  - requests
+  - limits
+  - scheduling
+  - pending-pods
+  - right-sizing
+  - oomkilled
+provider:
+  name: Sapthagirivasan Ganessane
+links:
+  - name: Source code
+    url: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-node-resource-allocation
+  - name: Issues
+    url: https://github.com/vasansapthagirivasan/headlamp-plugins/issues
+screenshots:
+  - title: Nodes dashboard
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/dashboard.jpg
+  - title: Capacity planner
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/capacity.jpg
+  - title: Reliability
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/reliability.jpg
+  - title: Pending pod pre-check
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/pending-precheck.jpg
+install: |
+  ## Headlamp desktop
+
+  Open **Plugin Catalog** in Headlamp, search for "Node Resource Allocation" and install it, then reload Headlamp.
+
+  ## Headlamp in-cluster
+
+  Add the plugin to the plugin manager of the Headlamp Helm chart:
+
+  ```yaml
+  pluginsManager:
+    enabled: true
+    configContent: |
+      plugins:
+        - name: headlamp-node-resource-allocation
+          source: https://artifacthub.io/packages/headlamp/vasansapthagirivasan-headlamp-plugins/headlamp-node-resource-allocation
+  ```
+
+  The plugin is read-only. Grant users `get, list` on nodes, pods, events and metrics.k8s.io; see deploy/rbac.yaml in the source repository.
+annotations:
+  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/nra-v0.3.0/headlamp-node-resource-allocation-0.3.0.tar.gz
+  headlamp/plugin/archive-checksum: sha256:93a07927120c86f9fc2cf213bed4de0ed4cd2dae1e925f3cca1c217e0bfa212c
+  headlamp/plugin/version-compat: '>=0.30.0'
+  headlamp/plugin/distro-compat: in-cluster,web,desktop
