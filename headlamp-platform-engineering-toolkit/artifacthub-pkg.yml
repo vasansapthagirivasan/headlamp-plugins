@@ -35,6 +35,10 @@ screenshots:
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/overview.jpg
   - title: Dependency map and impact analysis
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/dependencies.jpg
+  - title: Intent and drift
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/intent.jpg
+  - title: Topology and placement
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/topology.jpg
 install: |
   ## Headlamp desktop
 

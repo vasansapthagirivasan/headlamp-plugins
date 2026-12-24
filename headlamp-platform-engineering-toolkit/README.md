@@ -39,11 +39,13 @@ visible in the API.
 
 ## Screenshots
 
-| Dependency Map                                                  |
-| --------------------------------------------------------------- |
-| ![Dependency map and impact](docs/screenshots/dependencies.jpg) |
+![Dependency map and impact analysis](docs/screenshots/dependencies.jpg)
 
-More screenshots are in [docs/screenshots](docs/screenshots).
+![Intent and drift](docs/screenshots/intent.jpg)
+
+![Topology and placement](docs/screenshots/topology.jpg)
+
+Screenshots were taken on the lab cluster used for validation (see docs/TESTING.md).
 
 ## Install
 
