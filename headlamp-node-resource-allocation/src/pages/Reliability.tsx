@@ -11,8 +11,10 @@ import {
 } from '../components/layout';
 import { PageHeader, Panel, StatTile } from '../components/ui';
 import { UsageBar } from '../components/UsageBar';
+import { HealthChip } from '../components/WorkloadInsightTable';
 import { useReliabilityData } from '../hooks/useReliabilityData';
 import { formatAge } from '../model/age';
+import { NodeAllocation } from '../model/aggregate';
 import { formatCpu, formatMemory, formatPercent, percent } from '../model/quantity';
 import {
   DISRUPTION_LABEL,
@@ -22,13 +24,25 @@ import {
   NEAR_LIMIT_PCT,
   NearLimit,
   OomFinding,
+  RestartFinding,
+  RESTARTS_LISTED,
 } from '../model/risks';
+import { HEALTH_SEVERITY, WorkloadInsight } from '../model/workloadInsights';
+import { HpaInfo } from '../model/workloadObjects';
 import { HEADLAMP_ROUTES, ROUTES } from '../resources';
 import { REFRESH } from '../settings';
 
 const { Loader, Table, Link } = CommonComponents;
 
-type Section = 'oom' | 'exposure' | 'limits' | 'disruptions';
+type Section =
+  | 'oom'
+  | 'restarts'
+  | 'workloads'
+  | 'exposure'
+  | 'limits'
+  | 'disruptions'
+  | 'nodes'
+  | 'hpa';
 type Cell<T> = { row: { original: T } };
 const TILE_MIN = 200;
 const ICON_GAP = 0.5;
@@ -246,7 +260,177 @@ const SECTION_HELP: Record<Section, string> = {
   limits: `Containers at or above ${NEAR_LIMIT_PCT}% of a limit right now (PodMetrics snapshot). Memory at the limit is OOM-kill risk; CPU at the limit is throttled by CFS (likely, not measured).`,
   disruptions:
     'Pods Kubernetes disrupted: preemption, taint-based deletion, API evictions (drain, descheduler) and kubelet node-pressure evictions. Evicted Pods stay listed until Pod GC removes them.',
+  restarts: `Containers with at least ${RESTARTS_LISTED} restarts or waiting in CrashLoopBackOff, from the kubelet's containerStatuses. The reason is the current waiting reason, else the last termination reason and exit code.`,
+  workloads:
+    'Workloads whose controller reports fewer ready replicas than desired, failed Jobs, stuck rollouts (Progressing=False), pending pods, crash loops or repeated restarts.',
+  nodes:
+    'Nodes that are NotReady, cordoned or report MemoryPressure, DiskPressure, PIDPressure or NetworkUnavailable. NotReady nodes are tainted by the node lifecycle controller and evict pods after the toleration period.',
+  hpa: 'HorizontalPodAutoscalers that cannot scale (AbleToScale=False), cannot read their metrics (ScalingActive=False), or are pinned at maxReplicas while limited.',
 };
+
+function RestartsTable({ rows }: { rows: RestartFinding[] }) {
+  const columns = useMemo(
+    () => [
+      ...podColumns<RestartFinding>(),
+      { id: 'container', header: 'Container', accessorFn: (r: RestartFinding) => r.container },
+      { id: 'restarts', header: 'Restarts', accessorFn: (r: RestartFinding) => r.restarts },
+      {
+        id: 'reason',
+        header: 'Reason',
+        accessorFn: (r: RestartFinding) => r.reason,
+        Cell: ({ row }: Cell<RestartFinding>) => (
+          <Chip
+            size="small"
+            variant="outlined"
+            color={
+              row.original.reason === 'CrashLoopBackOff' || row.original.reason === 'OOMKilled'
+                ? 'error'
+                : 'warning'
+            }
+            label={`${row.original.reason}${
+              row.original.exitCode !== undefined ? ` (exit ${row.original.exitCode})` : ''
+            }`}
+          />
+        ),
+      },
+      {
+        id: 'at',
+        header: 'Last termination',
+        accessorFn: (r: RestartFinding) => Date.parse(r.at ?? '') || 0,
+        Cell: ({ row }: Cell<RestartFinding>) =>
+          row.original.at ? `${formatAge(row.original.at)} ago` : '—',
+      },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={rows}
+      columns={columns as never}
+      initialState={{ sorting: [{ id: 'restarts', desc: true }] }}
+      emptyMessage="No container restarting repeatedly"
+    />
+  );
+}
+
+function WorkloadHealthTable({ rows }: { rows: WorkloadInsight[] }) {
+  const columns = useMemo(
+    () => [
+      { id: 'name', header: 'Workload', accessorFn: (w: WorkloadInsight) => w.name },
+      { id: 'namespace', header: 'Namespace', accessorFn: (w: WorkloadInsight) => w.namespace },
+      { id: 'kind', header: 'Kind', accessorFn: (w: WorkloadInsight) => w.kind },
+      {
+        id: 'replicas',
+        header: 'Ready / desired',
+        accessorFn: (w: WorkloadInsight) => w.ready,
+        Cell: ({ row }: Cell<WorkloadInsight>) =>
+          `${row.original.ready} / ${row.original.desired ?? row.original.pods}`,
+      },
+      {
+        id: 'health',
+        header: 'Health',
+        accessorFn: (w: WorkloadInsight) => HEALTH_SEVERITY[w.health],
+        Cell: ({ row }: Cell<WorkloadInsight>) => (
+          <HealthChip health={row.original.health} reasons={row.original.healthReasons} />
+        ),
+      },
+      {
+        id: 'why',
+        header: 'Why',
+        accessorFn: (w: WorkloadInsight) => w.healthReasons.join(' · '),
+        Cell: ({ row }: Cell<WorkloadInsight>) => (
+          <Typography variant="caption">{row.original.healthReasons.join(' · ')}</Typography>
+        ),
+      },
+    ],
+    []
+  );
+  return <Table data={rows} columns={columns as never} emptyMessage="Every workload is healthy" />;
+}
+
+function NodeHealthTable({ rows }: { rows: NodeAllocation[] }) {
+  const columns = useMemo(
+    () => [
+      {
+        id: 'node',
+        header: 'Node',
+        accessorFn: (n: NodeAllocation) => n.name,
+        Cell: ({ row }: Cell<NodeAllocation>) => <NodeLink name={row.original.name} />,
+      },
+      {
+        id: 'ready',
+        header: 'Ready',
+        accessorFn: (n: NodeAllocation) => (n.ready ? 'Ready' : 'NotReady'),
+        Cell: ({ row }: Cell<NodeAllocation>) => (
+          <Chip
+            size="small"
+            color={row.original.ready ? 'success' : 'error'}
+            variant="outlined"
+            label={row.original.ready ? 'Ready' : 'NotReady'}
+          />
+        ),
+      },
+      {
+        id: 'cordoned',
+        header: 'Cordoned',
+        accessorFn: (n: NodeAllocation) => (n.info?.unschedulable ? 'yes' : 'no'),
+      },
+      {
+        id: 'pressure',
+        header: 'Pressure',
+        accessorFn: (n: NodeAllocation) => (n.info?.pressures ?? []).join(', ') || '—',
+      },
+      { id: 'pods', header: 'Pods', accessorFn: (n: NodeAllocation) => n.podCount },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={rows}
+      columns={columns as never}
+      emptyMessage="All nodes Ready, uncordoned and without pressure"
+    />
+  );
+}
+
+function HpaTable({ rows }: { rows: HpaInfo[] }) {
+  const columns = useMemo(
+    () => [
+      { id: 'name', header: 'HPA', accessorFn: (h: HpaInfo) => h.name },
+      { id: 'namespace', header: 'Namespace', accessorFn: (h: HpaInfo) => h.namespace },
+      {
+        id: 'target',
+        header: 'Target',
+        accessorFn: (h: HpaInfo) => `${h.targetKind}/${h.targetName}`,
+      },
+      {
+        id: 'replicas',
+        header: 'Current / desired (min–max)',
+        accessorFn: (h: HpaInfo) => h.current ?? -1,
+        Cell: ({ row }: Cell<HpaInfo>) =>
+          `${row.original.current ?? '—'} / ${row.original.desired ?? '—'} (${row.original.min}–${
+            row.original.max
+          })`,
+      },
+      {
+        id: 'problem',
+        header: 'Problem',
+        accessorFn: (h: HpaInfo) => h.problems.join(' · '),
+        Cell: ({ row }: Cell<HpaInfo>) => (
+          <Typography variant="caption">{row.original.problems.join(' · ')}</Typography>
+        ),
+      },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={rows}
+      columns={columns as never}
+      emptyMessage="No HorizontalPodAutoscaler problems"
+    />
+  );
+}
 
 export function Reliability() {
   const d = useReliabilityData();
@@ -254,11 +438,22 @@ export function Reliability() {
   const memLimits = d.limits.filter(l => l.resource === 'memory').length;
   const cpuLimits = d.limits.length - memLimits;
 
+  const unhealthy = d.insights.filter(w =>
+    ['warning', 'error'].includes(HEALTH_SEVERITY[w.health])
+  );
+  const badNodes = d.allocations.filter(
+    n => !n.ready || n.info?.unschedulable || (n.info?.pressures ?? []).length
+  );
+  const badHpas = d.objects.hpas.filter(h => h.problems.length);
   const tabs: Array<{ id: Section; label: string; count: number }> = [
     { id: 'oom', label: 'OOMKilled', count: d.oom.length },
+    { id: 'restarts', label: 'Restarts', count: d.restarts.length },
+    { id: 'workloads', label: 'Unhealthy workloads', count: unhealthy.length },
     { id: 'exposure', label: 'Eviction exposure', count: d.exposure.length },
     { id: 'limits', label: 'Near limits', count: d.limits.length },
     { id: 'disruptions', label: 'Evictions & disruptions', count: d.disrupted.length },
+    { id: 'nodes', label: 'Node readiness', count: badNodes.length },
+    { id: 'hpa', label: 'HPA problems', count: badHpas.length },
   ];
 
   const body: Record<Section, React.ReactNode> = {
@@ -266,6 +461,16 @@ export function Reliability() {
     exposure: <ExposureTable rows={d.exposure} />,
     limits: <LimitsTable rows={d.limits} />,
     disruptions: <DisruptionsTable rows={d.disrupted} />,
+    restarts: <RestartsTable rows={d.restarts} />,
+    workloads: <WorkloadHealthTable rows={unhealthy} />,
+    nodes: <NodeHealthTable rows={badNodes} />,
+    hpa: d.objects.hpaAvailable ? (
+      <HpaTable rows={badHpas} />
+    ) : (
+      <Alert severity="info">
+        Cannot read HorizontalPodAutoscalers (needs list on autoscaling/v2).
+      </Alert>
+    ),
   };
   const needsMetrics = (section === 'exposure' || section === 'limits') && !d.podUsageAvailable;
 
@@ -274,7 +479,7 @@ export function Reliability() {
       <PageHeader
         icon="mdi:heart-pulse"
         title="Reliability"
-        subtitle="Memory kills, eviction risk and containers running at their limits"
+        subtitle="OOM kills, restarts, eviction risk, containers at their limits, unhealthy workloads, node readiness and HPA problems"
         lastUpdated={d.lastUpdated}
         refreshLabel={`Pods every ${REFRESH.listsMs / MS_PER_SECOND}s, usage and evictions every ${
           REFRESH.podMetricsMs / MS_PER_MINUTE
@@ -324,6 +529,38 @@ export function Reliability() {
               value={d.podUsageAvailable ? d.limits.length : 'N/A'}
               tone={limitTone(memLimits, cpuLimits)}
               sub={`${memLimits} memory · ${cpuLimits} CPU`}
+            />
+            <StatTile
+              icon="mdi:restart-alert"
+              label="Restarting containers"
+              value={d.restarts.length}
+              tone={d.restarts.length ? 'warning' : 'success'}
+              sub={`${
+                d.restarts.filter(r => r.reason === 'CrashLoopBackOff').length
+              } in CrashLoopBackOff · ≥ ${RESTARTS_LISTED} restarts`}
+            />
+            <StatTile
+              icon="mdi:heart-broken-outline"
+              label="Unhealthy workloads"
+              value={unhealthy.length}
+              tone={unhealthy.length ? 'danger' : 'success'}
+              sub="Unavailable replicas, failed Jobs, stuck rollouts"
+            />
+            <StatTile
+              icon="mdi:server-off"
+              label="Node issues"
+              value={badNodes.length}
+              tone={badNodes.length ? 'warning' : 'success'}
+              sub={`${d.allocations.filter(n => !n.ready).length} NotReady · ${
+                d.allocations.filter(n => (n.info?.pressures ?? []).length).length
+              } under pressure`}
+            />
+            <StatTile
+              icon="mdi:clock-alert-outline"
+              label="Failed scheduling"
+              value={d.summary.pendingPods}
+              tone={d.summary.pendingPods ? 'danger' : 'success'}
+              sub={<Link routeName={ROUTES.pending}>Pending pods →</Link>}
             />
             <StatTile
               icon="mdi:exit-run"

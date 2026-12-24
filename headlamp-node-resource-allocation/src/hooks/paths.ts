@@ -21,6 +21,18 @@ export const PATHS = {
     list(`/api/v1/namespaces/${encodeURIComponent(namespace)}/events`, {
       fieldSelector: `involvedObject.name=${name}`,
     }),
+  namespaceEvents: (namespace: string) =>
+    list(`/api/v1/namespaces/${encodeURIComponent(namespace)}/events`),
+  deployments: list('/apis/apps/v1/deployments'),
+  statefulSets: list('/apis/apps/v1/statefulsets'),
+  daemonSets: list('/apis/apps/v1/daemonsets'),
+  jobs: list('/apis/batch/v1/jobs'),
+  cronJobs: list('/apis/batch/v1/cronjobs'),
+  hpas: list('/apis/autoscaling/v2/horizontalpodautoscalers'),
+  pdbs: list('/apis/policy/v1/poddisruptionbudgets'),
+  pvcs: (namespace: string) =>
+    list(`/api/v1/namespaces/${encodeURIComponent(namespace)}/persistentvolumeclaims`),
+  services: list('/api/v1/services'),
   nodeMetrics: '/apis/metrics.k8s.io/v1beta1/nodes',
   nodeMetric: (node: string) => `/apis/metrics.k8s.io/v1beta1/nodes/${encodeURIComponent(node)}`,
   podMetrics: '/apis/metrics.k8s.io/v1beta1/pods',

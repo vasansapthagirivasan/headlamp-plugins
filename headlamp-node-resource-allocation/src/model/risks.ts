@@ -234,3 +234,45 @@ export function evictedResource(message: string | undefined): string | null {
   const m = /low on resource: ([\w-]+)/.exec(message ?? '');
   return m ? m[1] : null;
 }
+
+/** Container restarts at or above this count are listed. */
+export const RESTARTS_LISTED = 3;
+
+export interface RestartFinding {
+  key: string;
+  namespace: string;
+  pod: string;
+  container: string;
+  node?: string;
+  restarts: number;
+  /** CrashLoopBackOff, Error, OOMKilled, ...: waiting reason now, else last termination reason. */
+  reason: string;
+  exitCode?: number;
+  at?: string;
+}
+
+/** Containers that keep restarting: kubelet-reported restartCount and last state. */
+export function restartFindings(pods: PodRow[], min: number = RESTARTS_LISTED): RestartFinding[] {
+  return pods
+    .flatMap(pod =>
+      [...(pod.status?.containerStatuses ?? []), ...(pod.status?.initContainerStatuses ?? [])]
+        .filter(
+          cs => (cs.restartCount ?? 0) >= min || cs.state?.waiting?.reason === 'CrashLoopBackOff'
+        )
+        .map(cs => {
+          const last = cs.lastState?.terminated;
+          return {
+            key: `${pod.uid ?? podKey(pod.namespace, pod.name)}/${cs.name}`,
+            namespace: pod.namespace,
+            pod: pod.name,
+            container: cs.name ?? '',
+            node: pod.nodeName,
+            restarts: cs.restartCount ?? 0,
+            reason: cs.state?.waiting?.reason ?? last?.reason ?? 'Restarted',
+            exitCode: last?.exitCode,
+            at: last?.finishedAt,
+          };
+        })
+    )
+    .sort((a, b) => b.restarts - a.restarts);
+}

@@ -32,6 +32,17 @@ export interface PodSpecLike {
   tolerations?: Toleration[];
   affinity?: { nodeAffinity?: NodeAffinity; [k: string]: unknown };
   schedulingGates?: Array<{ name: string }>;
+  volumes?: Array<{
+    name?: string;
+    persistentVolumeClaim?: { claimName?: string };
+    ephemeral?: unknown;
+  }>;
+  topologySpreadConstraints?: Array<{
+    maxSkew?: number;
+    topologyKey?: string;
+    whenUnsatisfiable?: string;
+    labelSelector?: unknown;
+  }>;
   priority?: number;
   priorityClassName?: string;
 }

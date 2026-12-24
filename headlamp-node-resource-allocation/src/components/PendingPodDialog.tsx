@@ -1,5 +1,6 @@
 import { Icon } from '@iconify/react';
 import { CommonComponents } from '@kinvolk/headlamp-plugin/lib';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import {
   Alert,
   Box,
@@ -19,11 +20,15 @@ import {
   useTheme,
 } from '@mui/material';
 import React, { useMemo } from 'react';
+import { PATHS } from '../hooks/paths';
 import { usePodEvents } from '../hooks/usePendingData';
+import { usePolled } from '../hooks/usePolled';
 import { NodeAllocation } from '../model/aggregate';
 import { REASON_LABEL } from '../model/pending';
+import { claimStatuses, constraintsOf, explain, PvcLike } from '../model/pendingExplain';
 import { closestNodes, PendingRow, verdictsFor } from '../model/pendingInsight';
 import { formatCpu, formatMemory } from '../model/quantity';
+import { RawList } from '../model/raw';
 import {
   CHECK_LABEL,
   CheckId,
@@ -33,6 +38,7 @@ import {
   NOT_EVALUATED,
 } from '../model/scheduling';
 import { HEADLAMP_ROUTES } from '../resources';
+import { REFRESH } from '../settings';
 
 const { Link } = CommonComponents;
 
@@ -125,6 +131,52 @@ function EventsTable({ namespace, name }: { namespace: string; name: string }) {
   );
 }
 
+interface RawPvc {
+  metadata?: { name?: string; annotations?: Record<string, string> };
+  spec?: { storageClassName?: string; volumeName?: string };
+  status?: { phase?: string };
+}
+
+const toPvc = (p: RawPvc): PvcLike => ({
+  name: p.metadata?.name ?? '',
+  phase: p.status?.phase,
+  storageClass: p.spec?.storageClassName,
+  volumeName: p.spec?.volumeName,
+  selectedNode: p.metadata?.annotations?.['volume.kubernetes.io/selected-node'],
+});
+
+const CLAIM_COLOR = {
+  bound: 'success',
+  pending: 'warning',
+  missing: 'error',
+  lost: 'error',
+  unknown: 'default',
+} as const;
+
+function Constraints({ row }: { row: PendingRow }) {
+  const items = constraintsOf(row.pod.spec);
+  return (
+    <Box display="grid" gridTemplateColumns="200px 1fr" rowGap={0.5} columnGap={2} mb={SECTION_GAP}>
+      {items.map(i => (
+        <React.Fragment key={i.label}>
+          <Typography variant="body2" color="text.secondary">
+            {i.label}
+          </Typography>
+          <Box display="flex" gap={0.5} flexWrap="wrap">
+            {i.values.length ? (
+              i.values.map(v => <Chip key={v} size="small" variant="outlined" label={v} />)
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                none
+              </Typography>
+            )}
+          </Box>
+        </React.Fragment>
+      ))}
+    </Box>
+  );
+}
+
 export function PendingPodDialog({
   row,
   nodes,
@@ -135,6 +187,16 @@ export function PendingPodDialog({
   onClose: () => void;
 }) {
   const verdicts = useMemo(() => (row ? verdictsFor(row, nodes) : []), [row, nodes]);
+  const cluster = K8s.useCluster();
+  const hasClaims = !!row?.pod.spec?.volumes?.some(v => v.persistentVolumeClaim);
+  const pvcQ = usePolled<RawList<RawPvc>>(
+    row && hasClaims ? PATHS.pvcs(row.pod.namespace) : null,
+    REFRESH.listsMs,
+    cluster
+  );
+  const pvcs = pvcQ.error ? null : (pvcQ.data?.items ?? []).map(toPvc);
+  const claims = useMemo(() => claimStatuses(row?.pod.spec, pvcs), [row, pvcs]);
+  const why = useMemo(() => (row ? explain(row, verdicts, claims) : null), [row, verdicts, claims]);
   if (!row) return null;
   const near = closestNodes(verdicts, CLOSEST);
   const passing = verdicts.filter(v => v.pass).length;
@@ -181,6 +243,33 @@ export function PendingPodDialog({
           </Link>
         </Box>
 
+        {why && (
+          <Alert
+            severity={why.beyondChecks ? 'warning' : 'error'}
+            icon={<Icon icon="mdi:help-circle-outline" width={22} />}
+            sx={{ mb: GAP }}
+          >
+            <Typography variant="subtitle2">Why can&apos;t this Pod schedule?</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              {why.headline}
+            </Typography>
+            {why.points.length > 0 && (
+              <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
+                {why.points.map(p => (
+                  <li key={p}>
+                    <Typography variant="body2">{p}</Typography>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {why.fixes.length > 0 && (
+              <Typography variant="body2">
+                <b>Next step:</b> {why.fixes.join(' ')}
+              </Typography>
+            )}
+          </Alert>
+        )}
+
         {row.nominatedNode && (
           <Alert severity="info" sx={{ mb: GAP }}>
             The scheduler nominated <b>{row.nominatedNode}</b> and is evicting lower-priority Pods
@@ -190,11 +279,46 @@ export function PendingPodDialog({
 
         {row.failure && (
           <>
-            <Typography variant="subtitle2">Scheduler verdict</Typography>
-            <Typography variant="body2" sx={{ mb: GAP }}>
-              {row.failure.totalNodes !== null && `0/${row.failure.totalNodes} nodes available. `}
-              {row.failure.clauses.map(c => c.text).join(' · ')}
+            <Typography variant="subtitle2">Full scheduler message</Typography>
+            <Box
+              component="pre"
+              sx={{
+                mb: GAP,
+                p: 1,
+                borderRadius: 1,
+                bgcolor: 'action.hover',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                fontSize: 12,
+              }}
+            >
+              {row.failure.message}
+            </Box>
+          </>
+        )}
+
+        <Typography variant="subtitle2" mb={0.5}>
+          Scheduling constraints
+        </Typography>
+        <Constraints row={row} />
+
+        {claims.length > 0 && (
+          <>
+            <Typography variant="subtitle2" mb={0.5}>
+              Persistent volume claims
             </Typography>
+            <Box display="flex" gap={1} flexWrap="wrap" mb={SECTION_GAP}>
+              {claims.map(c => (
+                <Tooltip key={c.claim} title={c.detail}>
+                  <Chip
+                    size="small"
+                    color={CLAIM_COLOR[c.state]}
+                    variant="outlined"
+                    label={`${c.claim}: ${c.state}`}
+                  />
+                </Tooltip>
+              ))}
+            </Box>
           </>
         )}
 

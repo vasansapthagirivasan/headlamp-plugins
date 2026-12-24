@@ -143,3 +143,54 @@ C1–C13 above.
   env, and keeps the data only for the life of the page.
 - **Each panel handles a 403 on its own,** with `autoLogoutOnAuthError=false`, so missing RBAC on
   events or metrics degrades that panel only and never signs the user out.
+
+---
+
+## v0.4: assessment and decisions
+
+### Starting point (v0.3.0)
+
+Six pages on one shared poll cache, scheduler-accurate request arithmetic, a pre-check of the
+evaluable scheduler filters, and no backend. Gaps against the v0.4 brief:
+
+| Area | Gap | Decision |
+| --- | --- | --- |
+| Visual language | Two bar styles (thin usage stripe on a request fill, plus per-panel scaled bars); requests coloured by a threshold band that is still a stub | One segmented bar everywhere (`model/segments.ts`, `AllocationBar`): used / requested-idle / free / above-request, with a legend wherever it is drawn. Bands colour only the request chip, so the bar stays correct while `levelFor()` is unimplemented |
+| Workloads | No desired replicas, health, HPA or PDB; workloads without running pods invisible | Optional lists of apps/batch controllers, HPAs and PDBs (`useWorkloadObjects`), joined in `buildInsights`; pod-less objects listed |
+| Provisioning | "Idle / Low / Over" bands without written rules | Five classes with written rules (`PROVISIONING_RULE`), labelled as snapshot-based |
+| Pending | Pre-check table only | `explain()` builds one answer from the scheduler message, the pre-check and the PVCs; storage first; a pass is never shown as a fit |
+| History | None (Metrics API is a snapshot) | Optional Prometheus / VictoriaMetrics through the service proxy (`model/prom.ts`); Right-Sizing and Trends only |
+| Settings | Fixed intervals | Refresh intervals and metrics endpoint in localStorage (`settings.ts`), read live by `usePolled` |
+
+### Calculation findings in this round
+
+- **Trend requests double-counted Pending pods.** A first query summed
+  `kube_pod_container_resource_requests` for Pending|Running pods, which includes unscheduled
+  pods; in the lab that showed 80 cores requested on a 2-core node. Requests now count only pods
+  that are bound (`kube_pod_status_scheduled`) and not finished, the same rule as the API path.
+  Verified: 1.47 cores / 1.64 GiB in both the Prometheus and API calculations.
+- **Coarse subqueries hide young workloads.** `[7d:30m]` evaluates on 30-minute boundaries, so a
+  workload (or a Prometheus) younger than 30 minutes returned nothing. Right-sizing subqueries
+  now step at 5 m (15 m for 30 d), separately from the chart resolution.
+- **Rounding floors must not create increases.** A 16 MiB request using 1 MiB was "increase to
+  32 MiB" because of the 32 MiB floor. `decide()` now compares the unrounded need.
+- **Node warnings** include high requests (≥ the orange threshold start) and memory limits above
+  150% of allocatable, so "nodes with warnings" is useful on a busy cluster.
+
+### Right-sizing method
+
+CPU request = P95 of the 5 m CPU rate × 1.15; memory request = peak working set × 1.2 (memory is
+not compressible, so no percentile). Coverage = subquery steps with data × step. Confidence:
+high = ≥ 90% of a ≥ 7 d window, medium = ≥ 24 h, low otherwise. Reductions require medium or
+high; increases (usage above request, OOM kill, throttling ≥ 25% of CFS periods) are shown at
+any confidence. Pods of earlier rollouts are folded into their workload by name prefix. Nothing
+is applied.
+
+### Known limits
+
+- Headlamp's table hides trailing columns on narrow screens; columns are ordered by importance
+  (health and provisioning before limits and QoS) and can be re-enabled from the column menu.
+- Auto-detecting Prometheus lists services cluster-wide; with only a namespaced Role the user
+  sets the service in settings.
+- Inter-pod affinity, topology spread, volume topology, host ports and DRA are still reported as
+  "not evaluated" by the pre-check.

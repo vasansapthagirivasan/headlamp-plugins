@@ -1,5 +1,6 @@
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSettings } from '../settings';
 
 export interface Polled<T> {
   data: T | null;
@@ -38,6 +39,8 @@ export function usePolled<T>(
   intervalMs: number,
   cluster: string | null
 ): Polled<T> {
+  // Re-render when the refresh settings change, so the interval below picks up the new value.
+  useSettings();
   const key = path === null ? null : cacheKey(cluster, path);
   const cached = key === null ? undefined : cache.get(key);
   const [data, setData] = useState<T | null>((cached?.data as T) ?? null);

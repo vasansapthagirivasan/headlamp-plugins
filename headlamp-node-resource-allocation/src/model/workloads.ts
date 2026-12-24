@@ -30,7 +30,11 @@ export function isScheduledTime(minutes: number, nowMs: number = Date.now()): bo
   return minutes >= EARLIEST_SCHEDULE_MIN && minutes <= nowMs / MS_PER_MINUTE + SCHEDULE_SLACK_MIN;
 }
 
-export function ownerOf(pod: PodRow): WorkloadRef {
+/**
+ * @param cronOwners Job "ns/name" -> CronJob name from the Jobs list (exact). Without it the
+ *                   CronJob is inferred from the Job's name.
+ */
+export function ownerOf(pod: PodRow, cronOwners?: Map<string, string>): WorkloadRef {
   const o = pod.owner;
   if (!o) return { kind: 'Pod', name: pod.name };
   if (o.kind === 'ReplicaSet') {
@@ -41,6 +45,9 @@ export function ownerOf(pod: PodRow): WorkloadRef {
     return o;
   }
   if (o.kind === 'Job') {
+    const exact = cronOwners?.get(`${pod.namespace}/${o.name}`);
+    if (exact) return { kind: 'CronJob', name: exact };
+    if (cronOwners?.size) return o;
     const m = CRONJOB_JOB_RE.exec(o.name);
     return m && isScheduledTime(Number(m[2])) ? { kind: 'CronJob', name: m[1] } : o;
   }
@@ -78,9 +85,19 @@ export interface WorkloadRow {
   sampledCpuRequest: number;
   sampledMemoryRequest: number;
   sampledPods: number;
+  /** Scheduled pods whose Ready condition is True. */
+  podsReady: number;
+  /** Sum of container restartCount over the workload's current pods. */
+  restarts: number;
+  /** Pods with a container waiting in CrashLoopBackOff. */
+  crashLooping: number;
+  /** Containers whose current or last termination was OOMKilled. */
+  oomKilled: number;
+  /** Labels of one current pod: used to match PodDisruptionBudgets when no object is listed. */
+  podLabels?: Record<string, string>;
 }
 
-function emptyRow(key: string, kind: string, name: string, namespace: string): WorkloadRow {
+export function emptyRow(key: string, kind: string, name: string, namespace: string): WorkloadRow {
   return {
     key,
     kind,
@@ -105,6 +122,10 @@ function emptyRow(key: string, kind: string, name: string, namespace: string): W
     sampledCpuRequest: 0,
     sampledMemoryRequest: 0,
     sampledPods: 0,
+    podsReady: 0,
+    restarts: 0,
+    crashLooping: 0,
+    oomKilled: 0,
   };
 }
 
@@ -121,6 +142,26 @@ function finish(
   row.cpuShare = percent(row.cpuRequest, alloc.cpu);
   row.memoryShare = percent(row.memoryRequest, alloc.memory);
   return row;
+}
+
+const isReady = (pod: PodRow): boolean =>
+  (pod.status?.conditions ?? []).some(c => c.type === 'Ready' && c.status === 'True');
+
+/** Restarts, crash loops and OOM kills reported by the kubelet in containerStatuses. */
+function addPodHealth(row: WorkloadRow, pod: PodRow): void {
+  const statuses = [
+    ...(pod.status?.containerStatuses ?? []),
+    ...(pod.status?.initContainerStatuses ?? []),
+  ];
+  row.podLabels = row.podLabels ?? pod.labels;
+  if (isReady(pod)) row.podsReady++;
+  row.restarts += statuses.reduce((s, cs) => s + (cs.restartCount ?? 0), 0);
+  if (statuses.some(cs => cs.state?.waiting?.reason === 'CrashLoopBackOff')) row.crashLooping++;
+  row.oomKilled += statuses.filter(
+    cs =>
+      cs.state?.terminated?.reason === 'OOMKilled' ||
+      cs.lastState?.terminated?.reason === 'OOMKilled'
+  ).length;
 }
 
 type Grouper = (pod: PodRow) => { key: string; kind: string; name: string; namespace: string };
@@ -147,6 +188,7 @@ function rollup(
       continue; // not allocated anywhere yet
     }
     if (pod.phase === 'Running') row.running++;
+    addPodHealth(row, pod);
     const r = podResources(pod.spec, pod.status);
     row.cpuRequest += r.cpuRequest.value;
     row.cpuLimit += r.cpuLimit.value;
@@ -171,10 +213,11 @@ function rollup(
 export function aggregateWorkloads(
   pods: PodRow[],
   usage: Map<string, Usage> | null,
-  alloc: { cpu: number; memory: number }
+  alloc: { cpu: number; memory: number },
+  cronOwners?: Map<string, string>
 ): WorkloadRow[] {
   return rollup(pods, usage, alloc, pod => {
-    const o = ownerOf(pod);
+    const o = ownerOf(pod, cronOwners);
     return {
       key: `${pod.namespace}/${o.kind}/${o.name}`,
       kind: o.kind,

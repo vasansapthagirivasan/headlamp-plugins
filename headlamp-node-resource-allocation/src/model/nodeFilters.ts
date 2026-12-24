@@ -1,5 +1,13 @@
 /** Dashboard node-table filters. Pure, so "reset" and URL-free state stay trivial. */
 import { NodeAllocation } from './aggregate';
+import { percent } from './quantity';
+import { DEFAULT_THRESHOLDS } from './thresholds';
+
+/** Requests at or above this share of allocatable are "high" (the orange band start). */
+export const HIGH_REQUEST_PCT = DEFAULT_THRESHOLDS.high;
+/** Limits above this share of allocatable are a risky overcommit. */
+export const HIGH_LIMIT_PCT = 150;
+const POD_SLOTS_WARN_PCT = 90;
 
 export interface NodeFilter {
   search: string;
@@ -20,15 +28,28 @@ export const DEFAULT_NODE_FILTER: NodeFilter = {
 export const isDefaultFilter = (f: NodeFilter): boolean =>
   JSON.stringify(f) === JSON.stringify(DEFAULT_NODE_FILTER);
 
-/** A node "has warnings" when it is NotReady, cordoned, under pressure, or low on pod slots. */
+export const cpuLimitPct = (n: NodeAllocation): number | null =>
+  percent(n.cpuLimits, n.cpuAllocatable);
+export const memoryLimitPct = (n: NodeAllocation): number | null =>
+  percent(n.memoryLimits, n.memoryAllocatable);
+
+/**
+ * Why a node needs attention: NotReady, cordoned, pressure conditions, high requests, risky
+ * limit overcommit, pod slots running out, or pods without requests (totals are a lower bound).
+ */
 export function nodeWarnings(n: NodeAllocation): string[] {
-  const w: string[] = [];
-  if (!n.ready) w.push('NotReady');
-  if (n.info?.unschedulable) w.push('Cordoned');
-  for (const p of n.info?.pressures ?? []) w.push(p);
-  if ((n.podSlotsPct ?? 0) >= 90) w.push('Pod slots ≥ 90%');
-  if (n.podsWithoutRequests > 0) w.push(`${n.podsWithoutRequests} pod(s) without requests`);
-  return w;
+  const high = (pct: number | null, limit: number) => pct !== null && pct >= limit;
+  return [
+    !n.ready ? 'NotReady' : '',
+    n.info?.unschedulable ? 'Cordoned' : '',
+    ...(n.info?.pressures ?? []),
+    high(n.cpuRequestPct, HIGH_REQUEST_PCT) ? `CPU requests ≥ ${HIGH_REQUEST_PCT}%` : '',
+    high(n.memoryRequestPct, HIGH_REQUEST_PCT) ? `Memory requests ≥ ${HIGH_REQUEST_PCT}%` : '',
+    high(memoryLimitPct(n), HIGH_LIMIT_PCT) ? `Memory limits > ${HIGH_LIMIT_PCT}% (OOM risk)` : '',
+    high(cpuLimitPct(n), HIGH_LIMIT_PCT) ? `CPU limits > ${HIGH_LIMIT_PCT}%` : '',
+    high(n.podSlotsPct, POD_SLOTS_WARN_PCT) ? `Pod slots ≥ ${POD_SLOTS_WARN_PCT}%` : '',
+    n.podsWithoutRequests > 0 ? `Pods without requests (${n.podsWithoutRequests})` : '',
+  ].filter(Boolean);
 }
 
 export function filterNodes(rows: NodeAllocation[], f: NodeFilter): NodeAllocation[] {

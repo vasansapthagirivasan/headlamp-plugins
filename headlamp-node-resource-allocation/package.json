@@ -1,6 +1,6 @@
 {
   "name": "headlamp-node-resource-allocation",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Node capacity for Headlamp: CPU, memory and GPU requests vs. real usage per node, workload right-sizing signals, a replica planner, OOMKilled and eviction risk, and why Pending pods do not schedule. Read-only.",
   "keywords": [
     "headlamp",

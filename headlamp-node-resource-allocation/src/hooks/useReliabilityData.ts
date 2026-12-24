@@ -3,7 +3,13 @@ import { useMemo } from 'react';
 import { toPod } from '../model/adapters';
 import { classifyApiError } from '../model/errors';
 import { RawList, RawPod } from '../model/raw';
-import { disruptions, evictionExposure, nearLimits, oomFindings } from '../model/risks';
+import {
+  disruptions,
+  evictionExposure,
+  nearLimits,
+  oomFindings,
+  restartFindings,
+} from '../model/risks';
 import { REFRESH } from '../settings';
 import { PATHS } from './paths';
 import { usePolled } from './usePolled';
@@ -29,6 +35,7 @@ export function useReliabilityData() {
     [base.pods, base.containerUsage]
   );
   const disrupted = useMemo(() => disruptions(base.pods, failed), [base.pods, failed]);
+  const restarts = useMemo(() => restartFindings(base.pods), [base.pods]);
 
   return {
     ...base,
@@ -36,6 +43,7 @@ export function useReliabilityData() {
     exposure,
     limits,
     disrupted,
+    restarts,
     failedError: failedQ.error,
     failedErrorKind: failedQ.error ? classifyApiError(failedQ.error) : null,
     refresh: () => {

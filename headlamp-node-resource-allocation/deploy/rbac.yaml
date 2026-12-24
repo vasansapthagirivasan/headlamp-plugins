@@ -11,6 +11,12 @@
 #   events                -> scheduler messages fall back to the Pod's PodScheduled condition
 #   metrics.k8s.io        -> requests/limits still shown; usage, efficiency, eviction exposure and
 #                            near-limit checks marked unavailable
+#   apps, batch           -> workloads still rolled up from pods; desired / ready replicas, Job
+#                            and CronJob state, stuck rollouts not shown for that kind
+#   autoscaling, policy   -> HPA and PDB tabs explain that they cannot read them
+#   persistentvolumeclaims-> the Pending pre-check cannot say whether a PVC is bound
+#   services, services/proxy (optional) -> no Prometheus / VictoriaMetrics history: Trends and the
+#                            history-based Right-Sizing are disabled, everything else works
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -37,6 +43,43 @@ rules:
   - apiGroups: ['metrics.k8s.io']
     resources: ['nodes', 'pods']
     verbs: ['get', 'list']
+  # Workload controllers: desired / ready replicas, rollout, Job and CronJob state.
+  - apiGroups: ['apps']
+    resources: ['deployments', 'statefulsets', 'daemonsets']
+    verbs: ['get', 'list']
+  - apiGroups: ['batch']
+    resources: ['jobs', 'cronjobs']
+    verbs: ['get', 'list']
+  # HPA and PDB tabs of the workload panel, HPA problems on the Reliability page.
+  - apiGroups: ['autoscaling']
+    resources: ['horizontalpodautoscalers']
+    verbs: ['get', 'list']
+  - apiGroups: ['policy']
+    resources: ['poddisruptionbudgets']
+    verbs: ['get', 'list']
+  # Pending pre-check: is the Pod's PVC bound?
+  - apiGroups: ['']
+    resources: ['persistentvolumeclaims']
+    verbs: ['get', 'list']
+---
+# OPTIONAL: usage history for Trends and Right-Sizing. Reads Prometheus / VictoriaMetrics through
+# the API server's service proxy. Grant it only in the monitoring namespace, and only if your
+# Prometheus is not otherwise exposed to these users. services/proxy is GET-only here, but it
+# reaches every HTTP endpoint of the services in that namespace: review before binding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: headlamp-node-resource-allocation-metrics-history
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: headlamp-node-resource-allocation
+rules:
+  - apiGroups: ['']
+    resources: ['services']
+    verbs: ['get', 'list']
+  - apiGroups: ['']
+    resources: ['services/proxy']
+    verbs: ['get']
 ---
 # Example binding to a group from your identity provider. Edit before applying.
 apiVersion: rbac.authorization.k8s.io/v1

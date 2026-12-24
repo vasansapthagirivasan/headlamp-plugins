@@ -5,26 +5,36 @@ import {
   Button,
   Chip,
   FormControlLabel,
+  IconButton,
   InputAdornment,
   MenuItem,
   Switch,
   TextField,
+  Theme,
   Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import React, { useMemo, useState } from 'react';
 import { NodeAllocation } from '../model/aggregate';
+import { downloadText, toCsv } from '../model/csv';
 import {
+  cpuLimitPct,
   DEFAULT_NODE_FILTER,
   filterNodes,
+  HIGH_LIMIT_PCT,
   isDefaultFilter,
+  memoryLimitPct,
   NodeFilter,
   nodeWarnings,
 } from '../model/nodeFilters';
 import { formatCpu, formatMemory, formatPercent } from '../model/quantity';
 import { ROUTES } from '../resources';
-import { CapacityBar } from './CapacityBar';
+import { AllocationBar } from './AllocationBar';
+import { RequestChip } from './ui';
+
+const CELL_MIN_WIDTH = 220;
+const FULL = 100;
 
 const { Table, Link } = CommonComponents;
 
@@ -47,25 +57,117 @@ function ResourceCell({
   fmt: (n: number) => string;
 }) {
   return (
-    <Box minWidth={170}>
-      <Box display="flex" justifyContent="space-between" mb={0.5}>
-        <Typography variant="body2" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-          {formatPercent(reqPct)}
-        </Typography>
+    <Box minWidth={CELL_MIN_WIDTH}>
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={0.5} gap={1}>
+        <RequestChip pct={reqPct} />
         <Typography
           variant="caption"
           color="text.secondary"
           sx={{ fontVariantNumeric: 'tabular-nums' }}
+          noWrap
         >
-          {fmt(req)} / {alloc === null ? 'N/A' : fmt(alloc)}
+          used {usage === null ? 'n/a' : `${fmt(usage)} (${formatPercent(usagePct)})`}
         </Typography>
       </Box>
-      <CapacityBar requestPct={reqPct} usagePct={usagePct} height={8} />
-      <Typography variant="caption" color="text.secondary" component="div" mt={0.25}>
-        used {usage === null ? 'unavailable' : `${fmt(usage)} (${formatPercent(usagePct)})`}
+      <AllocationBar track={alloc} request={req} usage={usage} format={fmt} />
+      <Typography variant="caption" color="text.secondary" component="div" mt={0.25} noWrap>
+        {fmt(req)} requested of {alloc === null ? 'N/A' : fmt(alloc)}
       </Typography>
     </Box>
   );
+}
+
+const pctTone = (pct: number | null, theme: Theme): string => {
+  if (pct === null) return theme.palette.text.secondary;
+  if (pct > HIGH_LIMIT_PCT) return theme.palette.error.main;
+  return pct > FULL ? theme.palette.warning.main : theme.palette.text.primary;
+};
+
+function LimitsCell({ n }: { n: NodeAllocation }) {
+  const theme = useTheme();
+  const cpu = cpuLimitPct(n);
+  const mem = memoryLimitPct(n);
+  return (
+    <Tooltip
+      title={`Sum of container limits ÷ allocatable. CPU ${formatCpu(
+        n.cpuLimits
+      )}, memory ${formatMemory(
+        n.memoryLimits
+      )}. Above 100% is overcommit: allowed, but a busy node throttles CPU and OOM-kills memory.`}
+    >
+      <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        <Box component="span" color={pctTone(cpu, theme)} fontWeight={600}>
+          {formatPercent(cpu)}
+        </Box>
+        {' / '}
+        <Box component="span" color={pctTone(mem, theme)} fontWeight={600}>
+          {formatPercent(mem)}
+        </Box>
+      </Typography>
+    </Tooltip>
+  );
+}
+
+function PressureCell({ n }: { n: NodeAllocation }) {
+  const pressures = n.info?.pressures ?? [];
+  if (!pressures.length) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        —
+      </Typography>
+    );
+  }
+  return (
+    <Box display="flex" gap={0.5} flexWrap="wrap">
+      {pressures.map(p => (
+        <Chip key={p} size="small" color="warning" label={p} />
+      ))}
+    </Box>
+  );
+}
+
+function exportCsv(rows: NodeAllocation[]) {
+  const header = [
+    'node',
+    'ready',
+    'cordoned',
+    'roles',
+    'zone',
+    'instanceType',
+    'cpuAllocatableMilli',
+    'cpuRequestsMilli',
+    'cpuLimitsMilli',
+    'cpuUsageMilli',
+    'memoryAllocatableBytes',
+    'memoryRequestsBytes',
+    'memoryLimitsBytes',
+    'memoryUsageBytes',
+    'pods',
+    'podCapacity',
+    'pressures',
+    'warnings',
+  ];
+  const body = rows.map(n => [
+    n.name,
+    n.ready,
+    n.info?.unschedulable ?? false,
+    (n.info?.roles ?? []).join(' '),
+    n.info?.zone ?? '',
+    n.info?.instanceType ?? '',
+    n.cpuAllocatable,
+    n.cpuRequests,
+    n.cpuLimits,
+    n.cpuUsage,
+    n.memoryAllocatable,
+    n.memoryRequests,
+    n.memoryLimits,
+    n.memoryUsage,
+    n.podCount,
+    n.podCapacity,
+    (n.info?.pressures ?? []).join(' '),
+    nodeWarnings(n).join('; '),
+  ]);
+  downloadText(`node-allocation-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(header, body));
 }
 
 const PCT_OPTIONS = [0, 50, 70, 85, 95];
@@ -75,11 +177,13 @@ function Filters({
   set,
   shown,
   total,
+  onExport,
 }: {
   f: NodeFilter;
   set: (f: NodeFilter) => void;
   shown: number;
   total: number;
+  onExport: () => void;
 }) {
   return (
     <Box display="flex" gap={1.5} flexWrap="wrap" alignItems="center" mb={1.5}>
@@ -158,6 +262,11 @@ function Filters({
       <Typography variant="body2" color="text.secondary" ml="auto">
         {shown} of {total} nodes
       </Typography>
+      <Tooltip title="Download the filtered nodes as CSV (millicores and bytes)">
+        <IconButton size="small" aria-label="Export CSV" onClick={onExport}>
+          <Icon icon="mdi:download" width={20} />
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 }
@@ -165,19 +274,27 @@ function Filters({
 export function NodeTable({
   rows,
   fitCounts,
+  filter: controlled,
+  onFilterChange,
 }: {
   rows: NodeAllocation[];
   usageAvailable: boolean;
   fitCounts: Map<string, number>;
+  /** Optional controlled filter, so summary cards can apply one. */
+  filter?: NodeFilter;
+  onFilterChange?: (f: NodeFilter) => void;
 }) {
   const theme = useTheme();
-  const [filter, setFilter] = useState<NodeFilter>(DEFAULT_NODE_FILTER);
+  const [own, setOwn] = useState<NodeFilter>(DEFAULT_NODE_FILTER);
+  const filter = controlled ?? own;
+  const setFilter = onFilterChange ?? setOwn;
   const data = useMemo(() => filterNodes(rows, filter), [rows, filter]);
 
   const columns = useMemo(
     () => [
       {
         id: 'name',
+        gridTemplate: 'minmax(180px, 1.3fr)',
         header: 'Node',
         accessorKey: 'name',
         Cell: ({ row }: Cell) => {
@@ -208,6 +325,7 @@ export function NodeTable({
       },
       {
         id: 'ready',
+        gridTemplate: 'minmax(100px, 0.6fr)',
         header: 'Status',
         accessorFn: (r: NodeAllocation) => (r.ready ? 'Ready' : 'NotReady'),
         Cell: ({ row }: Cell) => (
@@ -226,7 +344,8 @@ export function NodeTable({
       },
       {
         id: 'cpuRequestPct',
-        header: 'CPU (requested · used)',
+        gridTemplate: 'minmax(250px, 2fr)',
+        header: 'CPU allocation',
         accessorFn: (r: NodeAllocation) => r.cpuRequestPct ?? -1,
         Cell: ({ row }: Cell) => {
           const n = row.original;
@@ -244,7 +363,8 @@ export function NodeTable({
       },
       {
         id: 'memoryRequestPct',
-        header: 'Memory (requested · used)',
+        gridTemplate: 'minmax(250px, 2fr)',
+        header: 'Memory allocation',
         accessorFn: (r: NodeAllocation) => r.memoryRequestPct ?? -1,
         Cell: ({ row }: Cell) => {
           const n = row.original;
@@ -261,7 +381,22 @@ export function NodeTable({
         },
       },
       {
+        id: 'pressure',
+        gridTemplate: 'minmax(120px, 0.7fr)',
+        header: 'Pressure',
+        accessorFn: (r: NodeAllocation) => (r.info?.pressures ?? []).length,
+        Cell: ({ row }: Cell) => <PressureCell n={row.original} />,
+      },
+      {
+        id: 'limits',
+        gridTemplate: 'minmax(130px, 0.8fr)',
+        header: 'Limits (CPU / Mem)',
+        accessorFn: (r: NodeAllocation) => memoryLimitPct(r) ?? -1,
+        Cell: ({ row }: Cell) => <LimitsCell n={row.original} />,
+      },
+      {
         id: 'podCount',
+        gridTemplate: 'minmax(80px, 0.5fr)',
         header: 'Pods',
         accessorFn: (r: NodeAllocation) => r.podCount,
         Cell: ({ row }: Cell) => {
@@ -283,7 +418,8 @@ export function NodeTable({
       },
       {
         id: 'pendingFit',
-        header: 'Pending that fit',
+        gridTemplate: 'minmax(90px, 0.5fr)',
+        header: 'Pending fit',
         accessorFn: (r: NodeAllocation) => fitCounts.get(r.name) ?? 0,
         Cell: ({ row }: Cell) => (
           <Tooltip title="Pending pods that pass every scheduler filter this plugin can evaluate here: cordon, taints, node selector and affinity, and all requested resources including max-pods. Pod affinity, topology spread and volumes are not evaluated.">
@@ -350,7 +486,13 @@ export function NodeTable({
 
   return (
     <>
-      <Filters f={filter} set={setFilter} shown={data.length} total={rows.length} />
+      <Filters
+        f={filter}
+        set={setFilter}
+        shown={data.length}
+        total={rows.length}
+        onExport={() => exportCsv(data)}
+      />
       <Table
         data={data}
         columns={columns as any}

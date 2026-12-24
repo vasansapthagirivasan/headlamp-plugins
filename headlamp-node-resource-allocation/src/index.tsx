@@ -6,8 +6,10 @@ import { Dashboard } from './pages/Dashboard';
 import { NodeDetail } from './pages/NodeDetail';
 import { PendingPods } from './pages/PendingPods';
 import { Reliability } from './pages/Reliability';
+import { RightSizing } from './pages/RightSizing';
+import { Trends } from './pages/Trends';
 import { Workloads } from './pages/Workloads';
-import { BASE, PLUGIN, ROUTES } from './resources';
+import { BASE, NAV, PLUGIN, ROUTES } from './resources';
 
 registerSidebarEntry({
   parent: null,
@@ -17,48 +19,29 @@ registerSidebarEntry({
   icon: 'mdi:chart-box-outline',
 });
 
-registerSidebarEntry({
-  parent: PLUGIN,
-  name: ROUTES.dashboard,
-  label: 'Nodes',
-  url: BASE,
-});
+NAV.forEach(n =>
+  registerSidebarEntry({ parent: PLUGIN, name: n.route, label: n.label, url: `${BASE}${n.path}` })
+);
 
-registerSidebarEntry({
-  parent: PLUGIN,
-  name: ROUTES.workloads,
-  label: 'Workloads',
-  url: `${BASE}/workloads`,
-});
+const PAGES: Record<string, () => React.ReactElement> = {
+  [ROUTES.dashboard]: () => <Dashboard />,
+  [ROUTES.workloads]: () => <Workloads />,
+  [ROUTES.pending]: () => <PendingPods />,
+  [ROUTES.capacity]: () => <Capacity />,
+  [ROUTES.reliability]: () => <Reliability />,
+  [ROUTES.rightSizing]: () => <RightSizing />,
+  [ROUTES.trends]: () => <Trends />,
+};
 
-registerSidebarEntry({
-  parent: PLUGIN,
-  name: ROUTES.capacity,
-  label: 'Capacity',
-  url: `${BASE}/capacity`,
-});
-
-registerSidebarEntry({
-  parent: PLUGIN,
-  name: ROUTES.reliability,
-  label: 'Reliability',
-  url: `${BASE}/reliability`,
-});
-
-registerSidebarEntry({
-  parent: PLUGIN,
-  name: ROUTES.pending,
-  label: 'Pending Pods',
-  url: `${BASE}/pending`,
-});
-
-registerRoute({
-  path: BASE,
-  name: ROUTES.dashboard,
-  sidebar: ROUTES.dashboard,
-  exact: true,
-  component: () => <Dashboard />,
-});
+NAV.forEach(n =>
+  registerRoute({
+    path: `${BASE}${n.path}`,
+    name: n.route,
+    sidebar: n.route,
+    exact: true,
+    component: PAGES[n.route],
+  })
+);
 
 registerRoute({
   path: `${BASE}/nodes/:name`,
@@ -66,36 +49,4 @@ registerRoute({
   sidebar: ROUTES.dashboard,
   exact: true,
   component: () => <NodeDetail />,
-});
-
-registerRoute({
-  path: `${BASE}/pending`,
-  name: ROUTES.pending,
-  sidebar: ROUTES.pending,
-  exact: true,
-  component: () => <PendingPods />,
-});
-
-registerRoute({
-  path: `${BASE}/workloads`,
-  name: ROUTES.workloads,
-  sidebar: ROUTES.workloads,
-  exact: true,
-  component: () => <Workloads />,
-});
-
-registerRoute({
-  path: `${BASE}/capacity`,
-  name: ROUTES.capacity,
-  sidebar: ROUTES.capacity,
-  exact: true,
-  component: () => <Capacity />,
-});
-
-registerRoute({
-  path: `${BASE}/reliability`,
-  name: ROUTES.reliability,
-  sidebar: ROUTES.reliability,
-  exact: true,
-  component: () => <Reliability />,
 });

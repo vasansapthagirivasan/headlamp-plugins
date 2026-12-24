@@ -9,14 +9,16 @@ signed-in user's own permissions.
 
 ## What it shows
 
-| Page             | Answers                                                                                                                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Nodes**        | How full is the cluster by requests vs. real usage? Which nodes are hot, cordoned, under pressure or out of pod slots? Free capacity counts only nodes a Pod can actually land on.          |
-| **Node detail**  | Every pod and workload on one node, QoS mix, pod slots, taints, and extended resources (GPUs, hugepages, ephemeral-storage).                                                                |
-| **Workloads**    | Requests vs. usage per Deployment, StatefulSet, DaemonSet, Job and namespace: over-provisioned, using more than requested, or with no requests at all.                                      |
-| **Capacity**     | How many more replicas of a workload (or a custom size) fit, on which nodes, and which resource runs out first; fragmentation; breakdown by node pool, zone, instance type and role.        |
-| **Reliability**  | OOMKilled containers, pods first in line for memory-pressure eviction (ranked like the kubelet does), containers at their memory or CPU limit, and evicted / preempted pods.                |
-| **Pending Pods** | Pending pods grouped by the scheduler's reason, with a per-node pre-check of the filters that can be evaluated exactly (cordon, taints, node selector / affinity, all requested resources). |
+| Page             | Answers                                                                                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Nodes**        | How full is the cluster by requests vs. real usage? Which nodes are hot, cordoned, under pressure or out of pod slots? Free capacity counts only nodes a Pod can actually land on.                                                          |
+| **Node detail**  | Every pod and workload on one node, QoS mix, pod slots, taints, and extended resources (GPUs, hugepages, ephemeral-storage).                                                                                                                |
+| **Workloads**    | Requests vs. usage, provisioning class and health per Deployment, StatefulSet, DaemonSet, Job, CronJob and standalone Pod. A side panel shows pods, events, HPA and PDB.                                                                    |
+| **Capacity**     | How many more replicas of a workload (or a custom size) fit, on which nodes, and which resource runs out first; fragmentation; breakdown by node pool, zone, instance type and role.                                                        |
+| **Reliability**  | OOMKilled and restarting containers, eviction exposure (ranked like the kubelet does), containers at a limit, evictions, unhealthy workloads, node readiness and HPA problems.                                                              |
+| **Pending Pods** | Pending pods grouped by the scheduler's reason, a plain-language "why can't this Pod schedule?", PVC status, every scheduling constraint, and a per-node pre-check of the filters that can be evaluated exactly.                            |
+| **Right-Sizing** | With Prometheus or VictoriaMetrics: per-container request recommendations from 1–30 days of history (P95 CPU, peak memory, CFS throttling) with a confidence level. Without it: what the current snapshot can say, and no numbers to apply. |
+| **Trends**       | With Prometheus or VictoriaMetrics: usage vs requests vs allocatable, CPU throttling, pending pods and node count, top namespaces, for 1 h to 30 d.                                                                                         |
 
 ![Capacity](docs/screenshots/capacity.jpg)
 
@@ -29,10 +31,14 @@ signed-in user's own permissions.
   NoSchedule / NoExecute taint.
 - **Requested but idle** is summed per pod (`max(0, request − usage)`), from PodMetrics. Node usage
   is not used for this because it includes the kubelet, the runtime and the OS.
-- **Usage is a metrics-server snapshot.** The plugin shows efficiency bands but makes no numeric
-  right-sizing recommendation: that needs usage history, which the Metrics API does not have.
-- **CPU throttling is labelled "likely"**, never measured: CFS throttling counters are not in the
-  Metrics API.
+- **The bar never shows idle requests as free.** Blue is used, purple is requested but idle (still
+  reserved), grey is free to schedule, amber is usage above the request.
+- **Provisioning classes use the current snapshot** and say so; they point at where to look.
+  Numeric recommendations come only from history (Right-Sizing), and reductions need at least
+  24 h of it. Memory is sized from the peak, never a percentile.
+- **CPU throttling** is measured from CFS counters when Prometheus is connected; without it, it is
+  labelled "likely".
+- **Trends count requests only for pods bound to a node**, like the scheduler.
 - The **Pending pre-check** never guesses: inter-pod affinity, topology spread, volumes, host ports
   and dynamic resource allocation are listed as "not evaluated".
 
@@ -68,19 +74,33 @@ directory passed to `-plugins-dir` in-cluster).
 The plugin only reads. Bind [deploy/rbac.yaml](deploy/rbac.yaml) to the users or groups who use
 it:
 
-| Resource                         | Verbs     | Without it                                                                 |
-| -------------------------------- | --------- | -------------------------------------------------------------------------- |
-| `nodes`, `pods`                  | get, list | The plugin cannot work.                                                    |
-| `events`                         | get, list | Scheduler messages fall back to the Pod's `PodScheduled` condition.        |
-| `metrics.k8s.io` `nodes`, `pods` | get, list | Requests and limits still shown; usage-based views are marked unavailable. |
+| Resource                                                      | Verbs     | Without it                                                                 |
+| ------------------------------------------------------------- | --------- | -------------------------------------------------------------------------- |
+| `nodes`, `pods`                                               | get, list | The plugin cannot work.                                                    |
+| `events`                                                      | get, list | Scheduler messages fall back to the Pod's `PodScheduled` condition.        |
+| `metrics.k8s.io` `nodes`, `pods`                              | get, list | Requests and limits still shown; usage-based views are marked unavailable. |
+| `apps`, `batch` controllers                                   | get, list | Workloads still rolled up from pods; no desired replicas or Job state.     |
+| `horizontalpodautoscalers`, `poddisruptionbudgets`            | get, list | HPA / PDB tabs explain that they cannot read them.                         |
+| `persistentvolumeclaims`                                      | get, list | The Pending check cannot tell whether a PVC is bound.                      |
+| `services`, `services/proxy` (optional, monitoring namespace) | get       | No usage history: Trends and history-based Right-Sizing are off.           |
 
 It never asks for `nodes/proxy`, secrets or `pods/exec`. A missing permission degrades only the
 panel that needs it and never signs the user out.
 
+## Metrics history (optional)
+
+Trends and Right-Sizing read Prometheus or VictoriaMetrics through the Kubernetes service proxy,
+with the signed-in user's permissions; no extra backend. The plugin looks for a service named like
+`prometheus-operated`, `prometheus-server`, `vmsingle-*` or `vmselect-*`, or uses the one set in
+settings (⚙ on any page). It needs cAdvisor metrics (`container_cpu_usage_seconds_total`,
+`container_memory_working_set_bytes`, `container_cpu_cfs_*`); kube-state-metrics adds the
+requests, allocatable, pending-pod and node-count trends. Every other page works without it.
+
 ## Scale
 
 Lists are read from the API server's watch cache (`resourceVersion=0`), polled every 30 s (pods,
-nodes, node metrics) and every 2 min (PodMetrics, Failed pods), and paused while the browser tab is
+nodes, node metrics), every 1 min (controllers, HPAs, PDBs) and every 2 min (PodMetrics, Failed
+pods); all intervals are configurable, and paused while the browser tab is
 hidden. Pages share one cache, so switching pages does not refetch. All aggregation is linear in the
 number of pods and is tested at 70 nodes × 60 pods.
 

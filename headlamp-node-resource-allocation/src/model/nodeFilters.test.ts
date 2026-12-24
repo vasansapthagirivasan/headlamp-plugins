@@ -61,6 +61,17 @@ describe('node filters', () => {
     expect(nodeWarnings(rows[3])).toEqual(['Cordoned', 'DiskPressure']);
     expect(
       filterNodes(rows, { ...DEFAULT_NODE_FILTER, onlyWithWarnings: true }).map(r => r.name)
-    ).toEqual(['gpu-1', 'worker-3']);
+    ).toEqual(['worker-1', 'worker-2', 'gpu-1', 'worker-3']);
+  });
+  it('flags high requests and risky limit overcommit', () => {
+    expect(nodeWarnings(rows[0])).toEqual(['CPU requests ≥ 85%']);
+    expect(nodeWarnings(rows[1])).toEqual(['Memory requests ≥ 85%']);
+    const overcommitted = n('w', 10, 10, {
+      memoryLimits: 160,
+      memoryAllocatable: 100,
+      cpuLimits: 120,
+      cpuAllocatable: 100,
+    });
+    expect(nodeWarnings(overcommitted)).toEqual(['Memory limits > 150% (OOM risk)']);
   });
 });

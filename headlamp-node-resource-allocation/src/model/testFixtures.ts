@@ -45,6 +45,8 @@ export interface PodOpts {
   spec?: RawPod['spec'];
   status?: RawPod['status'];
   namespace?: string;
+  owner?: { kind: string; name: string };
+  labels?: Record<string, string>;
 }
 
 export function rawPod(name: string, o: PodOpts = {}): RawPod {
@@ -52,7 +54,13 @@ export function rawPod(name: string, o: PodOpts = {}): RawPod {
   if (o.cpu) requests.cpu = o.cpu;
   if (o.memory) requests.memory = o.memory;
   return {
-    metadata: { name, namespace: o.namespace ?? 'ns', uid: name },
+    metadata: {
+      name,
+      namespace: o.namespace ?? 'ns',
+      uid: name,
+      labels: o.labels,
+      ownerReferences: o.owner ? [{ ...o.owner, controller: true }] : undefined,
+    },
     spec: {
       nodeName: o.node,
       containers: [{ name: 'app', resources: { requests, limits: o.limits } }],
