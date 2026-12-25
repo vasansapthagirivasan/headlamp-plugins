@@ -1,9 +1,9 @@
 # Artifact Hub metadata of the Platform Engineering Toolkit plugin. The release workflow updates
 # version, createdAt, archive-url and archive-checksum when a tag named pet-v<version> is pushed.
-version: 0.2.0
+version: 0.3.0
 name: headlamp-platform-engineering-toolkit
 displayName: Platform Engineering Toolkit
-createdAt: "2026-12-25T02:53:51Z"
+createdAt: "2026-12-25T05:41:11Z"
 description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture diagram with drawn connectors and hover tracing (Service port to container port, volume mounts, outgoing targets, 20+ container explorer, port chain, Pod Security Standards, lifecycle, DNS and policy), Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, release management across Argo CD, Flux, Helm and native rollouts with revision comparison, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
 license: Apache-2.0
 category: monitoring-logging
@@ -71,7 +71,7 @@ install: |
 
   The plugin is read-only. Grant users the ClusterRole in deploy/rbac.yaml of the source repository (get / list on workloads, networking, storage, Gateway API, cert-manager, Argo CD and Flux; Secrets and nodes/proxy are optional).
 annotations:
-  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/pet-v0.2.0/headlamp-platform-engineering-toolkit-0.2.0.tar.gz
-  headlamp/plugin/archive-checksum: sha256:8cc0282e6b73906e162d368e6f3ea304e78d1f545db4e5d25ecdec80899563c0
+  headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/pet-v0.3.0/headlamp-platform-engineering-toolkit-0.3.0.tar.gz
+  headlamp/plugin/archive-checksum: sha256:770686be44abea148b7f0b4a2f0712f418845201550acff73a3b525f8621317b
   headlamp/plugin/version-compat: '>=0.30.0'
   headlamp/plugin/distro-compat: in-cluster,web,desktop
