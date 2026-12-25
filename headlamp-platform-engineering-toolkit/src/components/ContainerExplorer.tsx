@@ -22,7 +22,7 @@ import {
   Typography,
 } from '@mui/material';
 import React, { useMemo, useState } from 'react';
-import { plural, Severity } from '../model/findings';
+import { plural } from '../model/findings';
 import { ImageIntel, shortDigest } from '../model/images';
 import { durationText, Lifecycle } from '../model/lifecycle';
 import { ContainerRole, ContainerView, PodView, ROLE_LABEL } from '../model/podArch';
@@ -39,7 +39,7 @@ import {
   RADIUS,
   WEIGHT_BOLD,
 } from './layout';
-import { kindStyle, NEUTRAL, SEVERITY_COLOR } from './palette';
+import { kindStyle, SEVERITY_COLOR } from './palette';
 import { ResourceMeter } from './ResourceMeter';
 import { KeyValues, Mono, ObjLink, Pill, SeverityChip } from './ui';
 
@@ -569,44 +569,6 @@ export function ContainerExplorer(props: {
         </Typography>
       )}
     </Box>
-  );
-}
-
-/** Compact tile for the architecture view of Pods with many containers. */
-export function ContainerTile(props: { c: ContainerView; onOpen: () => void }) {
-  const { c } = props;
-  const sev: Severity = c.stateSeverity;
-  return (
-    <Tooltip title={`${ROLE_LABEL[c.role]} · ${c.image} · ${c.state}`}>
-      <Paper
-        variant="outlined"
-        onClick={props.onOpen}
-        sx={{
-          px: GAP_SM,
-          py: GAP_XS,
-          borderRadius: RADIUS,
-          borderLeft: `${BAR}px solid ${SEVERITY_COLOR[sev]}`,
-          cursor: 'pointer',
-          minWidth: 0,
-          '&:hover': { bgcolor: 'action.hover' },
-        }}
-      >
-        <Box display="flex" alignItems="center" gap={GAP_XS}>
-          <Icon icon={ROLE_ICON[c.role]} width={ICON_XS} color={NEUTRAL} />
-          <Typography variant="body2" noWrap sx={{ fontWeight: WEIGHT_BOLD, flex: 1, minWidth: 0 }}>
-            {c.name}
-          </Typography>
-          {c.restarts > 0 && (
-            <Typography variant="caption" color="warning.main">
-              ↻{c.restarts}
-            </Typography>
-          )}
-        </Box>
-        <Typography variant="caption" color="text.secondary" noWrap component="div">
-          {c.tag || 'digest'} · {c.ports.map(p => p.port).join(', ') || 'no ports'}
-        </Typography>
-      </Paper>
-    </Tooltip>
   );
 }
 

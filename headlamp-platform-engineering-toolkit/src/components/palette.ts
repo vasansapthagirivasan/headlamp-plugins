@@ -30,6 +30,17 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
 /** Resource-usage colours (same meaning as the Node Resource Allocation plugin). */
 export const USAGE_COLOR = { used: '#3B82F6', requested: '#8B5CF6', limit: '#9CA3AF' } as const;
 
+/**
+ * Direction of a relationship in the Pod architecture diagram: traffic configured to reach the
+ * Pod, connections the Pod may open (inferred or allowed by policy), and volume mounts.
+ */
+export const FLOW_COLOR = {
+  incoming: '#38BDF8',
+  outgoing: '#F97316',
+  policy: '#A78BFA',
+  mount: '#14B8A6',
+} as const;
+
 /** Distinguishes configured (declared) relationships from observed (status-derived) ones. */
 export const EVIDENCE_COLOR = { configured: '#8B5CF6', observed: '#22C55E' } as const;
 

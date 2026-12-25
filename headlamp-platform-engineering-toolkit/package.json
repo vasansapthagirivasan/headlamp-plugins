@@ -1,6 +1,6 @@
 {
   "name": "headlamp-platform-engineering-toolkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Platform engineering toolkit for Headlamp: pod architecture, service topology, network explorer, dependency and impact graphs, release management (Argo CD, Flux, Helm, rollouts), desired-vs-actual drift, storage and PVCs, TLS certificates and topology placement. Read-only, no backend.",
   "keywords": [
     "headlamp",

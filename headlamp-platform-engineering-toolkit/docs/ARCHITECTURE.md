@@ -26,7 +26,8 @@ src/
     useObjectEvents.ts per-object events (fieldSelector)
   model/              pure logic (see below), unit-tested
   components/         shared UI: PageHeader + module tabs, Panel, StatTile, LayeredGraph,
-                      PodArchitecture, ResourceMeter, EventsTimeline, SettingsDialog
+                      PodArchitecture, Connectors, responsive, ResourceMeter, EventsTimeline,
+                      SettingsDialog
   pages/              one page per module
 ```
 
@@ -49,33 +50,34 @@ ok · loading · forbidden · not-installed · error) ──► useSnapshot (Sna
 
 ## Models
 
-| File                  | Responsibility                                                                                                                                              |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `labels.ts`           | Label-selector semantics (`In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`). An empty LabelSelector matches all. An empty Service selector matches none. |
-| `owners.ts`           | Controller chains (Pod → ReplicaSet → Deployment, Pod → Job → CronJob), workload templates.                                                                 |
-| `graph.ts`            | Relationship engine (below), broken references, unreferenced objects, neighbourhood layout.                                                                 |
-| `services.ts`         | Service → Pods (selector), EndpointSlice endpoints, `targetPort` resolution per Pod, findings.                                                              |
-| `routing.ts`          | Ingress rules and HTTPRoute / GRPCRoute backends as route edges, Gateway listener status.                                                                   |
-| `netpol.ts`           | NetworkPolicy isolation, plain-language rules, static connectivity evaluation, namespace posture, IPv4 CIDR matching.                                       |
-| `podArch.ts`          | Pod architecture: container roles, states, probes, ports, mounts, usage, effective security context, diagnostics.                                           |
-| `podTraffic.ts`       | Incoming paths (Route → Service → endpoint) and outgoing targets (env-inferred, policy).                                                                    |
-| `exposure.ts`         | hostPort / hostNetwork / NodePort bindings and conflicts, effective DNS policy.                                                                             |
-| `intent.ts`           | Desired vs actual, revisions, controller lag, HPA, last-applied drift.                                                                                      |
-| `storage.ts`          | PVC / PV / StorageClass / CSI views and failure modes, mount map.                                                                                           |
-| `x509.ts`             | Dependency-free DER / PEM parser for public certificates, RFC 6125 host matching.                                                                           |
-| `certs.ts`            | TLS Secret, cert-manager Certificate and Issuer views, usage by Ingress / Gateway, renewal-aware expiry.                                                    |
-| `topology.ts`         | Zone / rack / node domains, scheduler-equivalent eligibility, spread skew, placement findings.                                                              |
-| `images.ts`           | Image references: registry (implied Docker Hub), repository, tag, spec digest, running digest from `status.imageID`, defaulted pull policy.                 |
-| `lifecycle.ts`        | Exit-code meaning with certainty (reported / possible / unknown), terminations and run time, hooks, restart policy, per-container events.                   |
-| `podPorts.ts`         | External / NodePort → Service port → targetPort → container port → EndpointSlice state, with declared / configured / verified kept apart.                   |
-| `podVolumes.ts`       | Container ↔ volume mapping: access mode and why, subPath(Expr), propagation, source details, missing vs unverified, shadowed mounts.                        |
-| `podSecurity.ts`      | Pod Security Standards (baseline / restricted) from the spec, namespace PSA labels, effective contexts, ServiceAccount token.                               |
-| `podNetwork.ts`       | Predicted resolver configuration, Pod DNS names, DNS egress evaluation, who may reach each port, which Services the Pod may reach.                          |
-| `diagnostics.ts`      | Four diagnosis classes: confirmed failure, potential risk, observation, unknown, each with its evidence.                                                    |
-| `release/adapters.ts` | Release sources → one model: Argo CD history, Flux HelmRelease / Kustomization, Helm storage labels, ReplicaSet / ControllerRevision revisions.             |
-| `release/helm.ts`     | In-browser decoding of Helm records (base64 + gzip), keeping chart metadata and redacted manifest objects only.                                             |
-| `release/diff.ts`     | Field-level object diff with keyed lists and server-noise filtering.                                                                                        |
-| `release/releases.ts` | Release list without duplicates, workload ownership, revision comparison, timeline, dashboard figures.                                                      |
+| File                  | Responsibility                                                                                                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `labels.ts`           | Label-selector semantics (`In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`). An empty LabelSelector matches all. An empty Service selector matches none.                                    |
+| `owners.ts`           | Controller chains (Pod → ReplicaSet → Deployment, Pod → Job → CronJob), workload templates.                                                                                                    |
+| `graph.ts`            | Relationship engine (below), broken references, unreferenced objects, neighbourhood layout.                                                                                                    |
+| `services.ts`         | Service → Pods (selector), EndpointSlice endpoints, `targetPort` resolution per Pod, findings.                                                                                                 |
+| `routing.ts`          | Ingress rules and HTTPRoute / GRPCRoute backends as route edges, Gateway listener status.                                                                                                      |
+| `netpol.ts`           | NetworkPolicy isolation, plain-language rules, static connectivity evaluation, namespace posture, IPv4 CIDR matching.                                                                          |
+| `podArch.ts`          | Pod architecture: container roles, states, probes, ports, mounts, usage, effective security context, diagnostics.                                                                              |
+| `podTraffic.ts`       | Incoming paths (Route → Service → endpoint) and outgoing targets (env-inferred, policy).                                                                                                       |
+| `exposure.ts`         | hostPort / hostNetwork / NodePort bindings and conflicts, effective DNS policy.                                                                                                                |
+| `intent.ts`           | Desired vs actual, revisions, controller lag, HPA, last-applied drift.                                                                                                                         |
+| `storage.ts`          | PVC / PV / StorageClass / CSI views and failure modes, mount map.                                                                                                                              |
+| `x509.ts`             | Dependency-free DER / PEM parser for public certificates, RFC 6125 host matching.                                                                                                              |
+| `certs.ts`            | TLS Secret, cert-manager Certificate and Issuer views, usage by Ingress / Gateway, renewal-aware expiry.                                                                                       |
+| `topology.ts`         | Zone / rack / node domains, scheduler-equivalent eligibility, spread skew, placement findings.                                                                                                 |
+| `images.ts`           | Image references: registry (implied Docker Hub), repository, tag, spec digest, running digest from `status.imageID`, defaulted pull policy.                                                    |
+| `lifecycle.ts`        | Exit-code meaning with certainty (reported / possible / unknown), terminations and run time, hooks, restart policy, per-container events.                                                      |
+| `podPorts.ts`         | External / NodePort → Service port → targetPort → container port → EndpointSlice state, with declared / configured / verified kept apart.                                                      |
+| `podVolumes.ts`       | Container ↔ volume mapping: access mode and why, subPath(Expr), propagation, source details, missing vs unverified, shadowed mounts.                                                           |
+| `podSecurity.ts`      | Pod Security Standards (baseline / restricted) from the spec, namespace PSA labels, effective contexts, ServiceAccount token.                                                                  |
+| `podNetwork.ts`       | Predicted resolver configuration, Pod DNS names, DNS egress evaluation, who may reach each port, which Services the Pod may reach.                                                             |
+| `podDiagram.ts`       | The architecture diagram as data: anchors (Service port, container port, container, group, Pod, volume, target), connectors with fallback anchors and evidence, focus tracing, startup stages. |
+| `diagnostics.ts`      | Four diagnosis classes: confirmed failure, potential risk, observation, unknown, each with its evidence.                                                                                       |
+| `release/adapters.ts` | Release sources → one model: Argo CD history, Flux HelmRelease / Kustomization, Helm storage labels, ReplicaSet / ControllerRevision revisions.                                                |
+| `release/helm.ts`     | In-browser decoding of Helm records (base64 + gzip), keeping chart metadata and redacted manifest objects only.                                                                                |
+| `release/diff.ts`     | Field-level object diff with keyed lists and server-noise filtering.                                                                                                                           |
+| `release/releases.ts` | Release list without duplicates, workload ownership, revision comparison, timeline, dashboard figures.                                                                                         |
 
 ### Relationship engine
 
@@ -159,6 +161,32 @@ caused.
 graph library. The picture is stable between refreshes, renders in one pass, and adds nothing to
 the bundle. Columns are capped (an overflow box shows the rest) to stay readable on large
 clusters.
+
+### Pod architecture diagram
+
+The diagram is HTML cards with an SVG layer of connectors underneath them (`Connectors.tsx`).
+
+- `podDiagram.ts` decides what connects to what. Every connector lists its anchors most
+  specific first, for example: container port socket → container card → role group → Pod. A
+  connector therefore still lands somewhere sensible when its card is collapsed or filtered out.
+  A Service port whose `targetPort` resolves to no declared port ends at the Pod edge. It never
+  ends at a guessed container.
+- Cards register their anchors with `useAnchor(id)`. The layer measures them relative to its own
+  box and draws cubic curves. It re-measures on any resize (the box, a card expanding, a group
+  collapsing). Client rects are divided by the box's scale, so the curves stay correct inside
+  transformed containers.
+- Stacking: lane backgrounds, then the curves (`z-index 1`), then the cards (`z-index 2`).
+  Curves pass under cards, so they never cover text.
+- Hover or click traces an anchor: the connectors whose focus keys contain it, plus their
+  anchors, are lit. Everything else dims.
+- Layout decisions use measured widths (`responsive.ts`), not viewport breakpoints. The Headlamp
+  sidebar, the pod list and the side column all take space that breakpoints cannot see.
+  - Below 860 px the diagram stacks (incoming → Pod → outgoing). Cross-lane connectors are then
+    left out, and the port rows still name the Services.
+  - The page keeps the pod list open only while the main column stays at least 1120 px wide.
+    Otherwise the list becomes a rail.
+  - Diagnostics and the Pod summary keep their right-hand column while the three-lane diagram
+    still fits next to them. Otherwise they move below it.
 
 ## Failure handling
 

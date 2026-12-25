@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.3.0
+
+### Pod Inspector layout
+
+- The layout is now decided from the width the page actually has, not from viewport
+  breakpoints. This fixes the Incoming and Outgoing lanes overlapping Diagnostics and the Pod
+  summary when the Headlamp sidebar or the pod list took space.
+- The architecture diagram gets space first:
+  - The pod list collapses to a rail when keeping it open would squeeze the diagram. The choice
+    is remembered per browser.
+  - Diagnostics and the Pod summary keep a dedicated right-hand column whenever the three-lane
+    diagram still fits next to them. Otherwise they move below it, side by side.
+  - This page may use up to 2560 px.
+
+### Pod architecture diagram
+
+- **Drawn connectors**, each with its evidence:
+  - Service port → the container port it resolves to: blue with an arrow. Not ready or an
+    undeclared port: amber. A missing port name, or an endpoint without the port: red dashed,
+    ending at the Pod edge.
+  - hostPort / hostNetwork exposure from the node.
+  - Outgoing: from the container whose environment names the target (orange dashed). NetworkPolicy
+    egress rules start at the Pod (violet dotted).
+  - Volume mounts from container to volume: teal, dashed when read-only.
+  - The diagram and its legend say that the lines are configuration and EndpointSlice state,
+    never observed traffic.
+- **Trace**: hover or click any Service, port, container, volume or target. Its connections
+  light up and everything else dims. A click pins the trace.
+- Port sockets on every container card list the Service ports that reach them, or show
+  "not exposed".
+- A startup strip shows init → native sidecars → app (+ debug), with ready counts and restarts.
+  Init containers are numbered.
+- Groups collapse, and small init and sidecar groups share a row.
+- Container cards expand and collapse. Above 6 containers they start collapsed, except up to 4
+  containers with problems. An expanded card spans two compact columns. Expand all, collapse
+  all, and a container filter are available.
+- A volume strip shows each volume's type, source, RO / RW / mixed access, whether containers
+  share it, and missing sources. The service-account token volume is hidden by default (toggle).
+- Above 14 mounts, mount lines show only for the traced item (toggle).
+- Below 860 px the diagram stacks: incoming → Pod → outgoing.
+
 ## 0.2.0
 
 ### Release Management (new module)

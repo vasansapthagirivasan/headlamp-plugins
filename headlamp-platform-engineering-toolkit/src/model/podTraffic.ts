@@ -55,6 +55,8 @@ export interface OutgoingTarget {
   namespace?: string;
   port?: string;
   detail: string;
+  /** The container whose environment names the target (inferred targets). */
+  container?: string;
 }
 
 // Host and optional port inside an env value: accepts "postgres://db:5432/app", "redis:6379",
@@ -110,6 +112,7 @@ export function outgoingTargets(
           namespace: svc?.metadata.namespace,
           port: h.port,
           detail: `${e.name} (${c})`,
+          container: c,
         });
       });
     });

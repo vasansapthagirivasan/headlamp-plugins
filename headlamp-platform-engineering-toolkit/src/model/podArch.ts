@@ -8,6 +8,7 @@ import { exitMeaning } from './lifecycle';
 import { parseCpuMilli, parseMemoryBytes } from './quantity';
 import {
   Container,
+  ContainerState,
   ContainerStatus,
   Pod,
   PodMetrics,
@@ -190,6 +191,14 @@ export function probeText(p: Probe | undefined): string | undefined {
   return `configured${timing}`;
 }
 
+/** "SIGKILL (exit 137) at …"; a bare "Exit 3" label already names its code. */
+function terminationText(t: NonNullable<ContainerState['terminated']>): string {
+  const label = exitMeaning(t.exitCode, t.reason).label;
+  const code = label === `Exit ${t.exitCode}` ? '' : ` (exit ${t.exitCode ?? '?'})`;
+  const at = t.finishedAt ? ` at ${new Date(t.finishedAt).toLocaleString()}` : '';
+  return `${label}${code}${at}`;
+}
+
 /** Splits an image reference into tag (or "latest" when absent) and digest. */
 export function imageParts(image: string): { tag: string; digest?: string } {
   const [ref, digest] = image.split('@');
@@ -268,11 +277,7 @@ function containerView(
     stateSeverity,
     ready: st ? st.ready : null,
     restarts: st?.restartCount ?? 0,
-    lastTermination: last
-      ? `${exitMeaning(last.exitCode, last.reason).label} (exit ${last.exitCode ?? '?'})${
-          last.finishedAt ? ` at ${new Date(last.finishedAt).toLocaleString()}` : ''
-        }`
-      : undefined,
+    lastTermination: last ? terminationText(last) : undefined,
     ports: (c.ports ?? []).map(p => ({
       name: p.name,
       port: p.containerPort,

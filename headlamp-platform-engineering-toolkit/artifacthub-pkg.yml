@@ -4,7 +4,7 @@ version: 0.2.0
 name: headlamp-platform-engineering-toolkit
 displayName: Platform Engineering Toolkit
 createdAt: "2026-12-25T02:53:51Z"
-description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture (20+ container explorer, port chain, volumes, Pod Security Standards, lifecycle, DNS and policy), Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, release management across Argo CD, Flux, Helm and native rollouts with revision comparison, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
+description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture diagram with drawn connectors and hover tracing (Service port to container port, volume mounts, outgoing targets, 20+ container explorer, port chain, Pod Security Standards, lifecycle, DNS and policy), Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, release management across Argo CD, Flux, Helm and native rollouts with revision comparison, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
 license: Apache-2.0
 category: monitoring-logging
 homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-platform-engineering-toolkit
@@ -35,6 +35,8 @@ links:
   - name: Issues
     url: https://github.com/vasansapthagirivasan/headlamp-plugins/issues
 screenshots:
+  - title: Pod architecture with connectors
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/pod-architecture.jpg
   - title: Releases dashboard and timeline
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/releases.jpg
   - title: What changed between two releases
