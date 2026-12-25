@@ -42,6 +42,7 @@ import { exposureSummary } from '../model/exposure';
 import { bySeverity, Finding, Severity, worst } from '../model/findings';
 import { brokenReferences, buildGraph } from '../model/graph';
 import { intentRows } from '../model/intent';
+import { buildReleases, SOURCE_LABEL, stats } from '../model/release/releases';
 import { isTerminal, serviceIndex, viewService } from '../model/services';
 import { SnapshotKey } from '../model/snapshot';
 import { missingClaims, viewPvcs } from '../model/storage';
@@ -50,6 +51,11 @@ import { NAV, RouteName, ROUTES } from '../resources';
 import { useSettings } from '../settings';
 
 const KEYS: SnapshotKey[] = [
+  'argoApplications',
+  'fluxHelmReleases',
+  'fluxKustomizations',
+  'gitRepositories',
+  'controllerRevisions',
   'pods',
   'services',
   'endpointSlices',
@@ -290,6 +296,25 @@ export function Overview() {
         severity: p.severity,
         text: `${p.ref.kind} ${p.ref.namespace}/${p.ref.name}: ${p.findings[0]?.text}`,
       }));
+    const rel = buildReleases(s).releases;
+    const relStats = stats(rel);
+    const RELEASE_SEVERITY: Partial<Record<string, Severity>> = {
+      failed: 'error',
+      degraded: 'warning',
+    };
+    const relF: Finding[] = rel
+      .filter(r => RELEASE_SEVERITY[r.status])
+      .map(r => ({
+        severity: RELEASE_SEVERITY[r.status]!,
+        text: `${SOURCE_LABEL[r.source]} ${r.namespace}/${r.name}: ${r.status}${
+          r.statusMessage ? ` (${r.statusMessage})` : ''
+        }.`,
+      }));
+    out[ROUTES.releases] = {
+      severity: worst(relF),
+      line: `${relStats.total} releases · ${relStats.changed24h} changed in 24h · ${relStats.byStatus.failed} failed`,
+      findings: tag(ROUTES.releases, relF),
+    };
     out[ROUTES.topology] = {
       severity: worst(topoF),
       line: `${nodes.length} nodes · ${new Set(nodes.map(n => n.zone)).size} zone(s) · ${

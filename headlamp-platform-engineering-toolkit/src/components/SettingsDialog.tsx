@@ -40,6 +40,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     saveSettings({
       ...draft,
       zoneLabel: draft.zoneLabel.trim() || DEFAULT_SETTINGS.zoneLabel,
+      clusterDomain: draft.clusterDomain.trim() || DEFAULT_SETTINGS.clusterDomain,
       rackLabels: racks
         .split(',')
         .map(r => r.trim())
@@ -95,6 +96,29 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               shown or logged. Turn off to use Secret metadata and cert-manager status only.
             </Typography>
           </Box>
+          <Box>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={draft.readHelmReleases}
+                  onChange={e => setDraft({ ...draft, readHelmReleases: e.target.checked })}
+                />
+              }
+              label="Decode Helm release records for release details"
+            />
+            <Typography variant="caption" color="text.secondary" component="div">
+              Reads the Helm storage Secret of the release you open to show chart, app version and
+              manifest changes. Values you passed to Helm are discarded as the response arrives, and
+              Secrets inside the manifests keep only key names and a fingerprint of each value. Off:
+              revision numbers, status and time from labels only.
+            </Typography>
+          </Box>
+          <TextField
+            label="Cluster DNS domain"
+            value={draft.clusterDomain}
+            onChange={e => setDraft({ ...draft, clusterDomain: e.target.value })}
+            helperText="The kubelet's --cluster-domain, used for predicted DNS names (default cluster.local)"
+          />
           <TextField
             label="Zone node label"
             value={draft.zoneLabel}

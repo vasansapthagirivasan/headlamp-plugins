@@ -4,6 +4,7 @@
  * about the running process. Runtime listening sockets are explicitly NOT verified.
  */
 import { Finding, plural, Severity, worst } from './findings';
+import { exitMeaning } from './lifecycle';
 import { parseCpuMilli, parseMemoryBytes } from './quantity';
 import {
   Container,
@@ -57,6 +58,21 @@ export interface ContainerView {
   security: SecurityContext;
   envRefs: number;
   command?: string;
+  /** status.state.waiting, when the container waits. */
+  waiting?: { reason?: string; message?: string };
+  statusImage?: string;
+  imageID?: string;
+  env: EnvSummary[];
+  workingDir?: string;
+  /** Ephemeral containers: the container whose namespaces it joins. */
+  target?: string;
+}
+
+/** An environment variable's name and where it comes from; values are never kept. */
+export interface EnvSummary {
+  name: string;
+  from: 'value' | 'configMap' | 'secret' | 'field' | 'resource' | 'envFrom';
+  ref?: string;
 }
 
 export type VolumeType =
@@ -210,11 +226,13 @@ function stateOf(st: ContainerStatus | undefined, role: ContainerRole): [string,
   if (waiting) return [waiting, STATE_SEVERITY[waiting] ?? 'warning'];
   const term = st.state?.terminated;
   if (term) {
-    const reason = term.reason ?? `exit ${term.exitCode}`;
+    const meaning = exitMeaning(term.exitCode, term.reason);
     const ok = term.exitCode === 0;
     return [
-      `Terminated: ${reason}${term.exitCode !== undefined ? ` (exit ${term.exitCode})` : ''}`,
-      ok ? 'ok' : STATE_SEVERITY[reason] ?? 'error',
+      `Terminated: ${meaning.label}${
+        term.exitCode !== undefined ? ` (exit ${term.exitCode})` : ''
+      }`,
+      ok ? 'ok' : STATE_SEVERITY[term.reason ?? ''] ?? 'error',
     ];
   }
   return ['Unknown', 'warning'];
@@ -251,7 +269,7 @@ function containerView(
     ready: st ? st.ready : null,
     restarts: st?.restartCount ?? 0,
     lastTermination: last
-      ? `${last.reason ?? 'exit'} (exit ${last.exitCode ?? '?'})${
+      ? `${exitMeaning(last.exitCode, last.reason).label} (exit ${last.exitCode ?? '?'})${
           last.finishedAt ? ` at ${new Date(last.finishedAt).toLocaleString()}` : ''
         }`
       : undefined,
@@ -287,7 +305,37 @@ function containerView(
     security: { ...(pod.spec.securityContext ?? {}), ...(c.securityContext ?? {}) },
     envRefs: (c.env ?? []).filter(e => e.valueFrom).length + (c.envFrom ?? []).length,
     command: [...(c.command ?? []), ...(c.args ?? [])].join(' ') || undefined,
+    waiting: st?.state?.waiting,
+    statusImage: st?.image,
+    imageID: st?.imageID,
+    env: envSummary(c),
+    workingDir: c.workingDir,
+    target: c.targetContainerName,
   };
+}
+
+function envSummary(c: Container): EnvSummary[] {
+  const vars: EnvSummary[] = (c.env ?? []).map(e => {
+    const v = e.valueFrom;
+    if (v?.configMapKeyRef)
+      return {
+        name: e.name,
+        from: 'configMap',
+        ref: `${v.configMapKeyRef.name}/${v.configMapKeyRef.key}`,
+      };
+    if (v?.secretKeyRef)
+      return { name: e.name, from: 'secret', ref: `${v.secretKeyRef.name}/${v.secretKeyRef.key}` };
+    if (v?.fieldRef) return { name: e.name, from: 'field', ref: v.fieldRef.fieldPath };
+    if (v?.resourceFieldRef)
+      return { name: e.name, from: 'resource', ref: v.resourceFieldRef.resource };
+    return { name: e.name, from: 'value' };
+  });
+  const bulk: EnvSummary[] = (c.envFrom ?? []).map(f => ({
+    name: `${f.prefix ?? ''}*`,
+    from: 'envFrom',
+    ref: f.configMapRef ? `ConfigMap ${f.configMapRef.name}` : `Secret ${f.secretRef?.name}`,
+  }));
+  return [...vars, ...bulk];
 }
 
 const DANGEROUS_CAPS = [

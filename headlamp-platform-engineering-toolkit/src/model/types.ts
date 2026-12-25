@@ -22,6 +22,12 @@ export interface ObjectMeta {
   deletionTimestamp?: string;
   generation?: number;
   resourceVersion?: string;
+  managedFields?: Array<{
+    manager?: string;
+    operation?: string;
+    time?: string;
+    subresource?: string;
+  }>;
 }
 
 export interface KubeObject {
@@ -86,6 +92,7 @@ export interface Probe {
   periodSeconds?: number;
   timeoutSeconds?: number;
   failureThreshold?: number;
+  successThreshold?: number;
 }
 
 export interface SecurityContext {
@@ -99,14 +106,27 @@ export interface SecurityContext {
   capabilities?: { add?: string[]; drop?: string[] };
   seccompProfile?: { type?: string };
   seLinuxOptions?: Record<string, string>;
-  appArmorProfile?: { type?: string };
+  appArmorProfile?: { type?: string; localhostProfile?: string };
+  supplementalGroups?: number[];
+  procMount?: string;
+  sysctls?: Array<{ name: string; value: string }>;
 }
 
 export interface VolumeMount {
   name: string;
   mountPath: string;
   subPath?: string;
+  subPathExpr?: string;
   readOnly?: boolean;
+  recursiveReadOnly?: string;
+  mountPropagation?: string;
+}
+
+export interface LifecycleHandler {
+  exec?: { command?: string[] };
+  httpGet?: { path?: string; port: number | string; scheme?: string };
+  tcpSocket?: { port: number | string };
+  sleep?: { seconds: number };
 }
 
 export interface Container {
@@ -123,6 +143,10 @@ export interface Container {
     limits?: Record<string, string>;
   };
   volumeMounts?: VolumeMount[];
+  volumeDevices?: Array<{ name: string; devicePath: string }>;
+  lifecycle?: { postStart?: LifecycleHandler; preStop?: LifecycleHandler };
+  terminationMessagePolicy?: string;
+  workingDir?: string;
   livenessProbe?: Probe;
   readinessProbe?: Probe;
   startupProbe?: Probe;
@@ -136,22 +160,30 @@ export interface Container {
 export interface Volume {
   name: string;
   persistentVolumeClaim?: { claimName: string; readOnly?: boolean };
-  configMap?: { name: string; optional?: boolean };
-  secret?: { secretName: string; optional?: boolean };
+  configMap?: { name: string; optional?: boolean; items?: KeyToPath[]; defaultMode?: number };
+  secret?: { secretName: string; optional?: boolean; items?: KeyToPath[]; defaultMode?: number };
   emptyDir?: { medium?: string; sizeLimit?: string };
   hostPath?: { path: string; type?: string };
   projected?: {
+    defaultMode?: number;
     sources?: Array<{
-      configMap?: { name: string };
-      secret?: { name: string };
-      serviceAccountToken?: { path?: string; expirationSeconds?: number };
-      downwardAPI?: unknown;
+      configMap?: { name: string; items?: KeyToPath[]; optional?: boolean };
+      secret?: { name: string; items?: KeyToPath[]; optional?: boolean };
+      serviceAccountToken?: { path?: string; expirationSeconds?: number; audience?: string };
+      downwardAPI?: { items?: Array<{ path: string; fieldRef?: { fieldPath: string } }> };
+      clusterTrustBundle?: { name?: string; signerName?: string; path: string };
     }>;
   };
-  downwardAPI?: unknown;
-  csi?: { driver: string };
+  downwardAPI?: { items?: Array<{ path: string; fieldRef?: { fieldPath: string } }> };
+  csi?: { driver: string; readOnly?: boolean; volumeAttributes?: Record<string, string> };
+  image?: { reference?: string; pullPolicy?: string };
   ephemeral?: { volumeClaimTemplate?: { spec?: PvcSpec } };
   nfs?: { server: string; path: string };
+}
+
+export interface KeyToPath {
+  key: string;
+  path: string;
 }
 
 export interface Toleration {
@@ -237,6 +269,13 @@ export interface PodSpec {
   imagePullSecrets?: Array<{ name: string }>;
   runtimeClassName?: string;
   shareProcessNamespace?: boolean;
+  hostUsers?: boolean;
+  hostAliases?: Array<{ ip: string; hostnames?: string[] }>;
+  setHostnameAsFQDN?: boolean;
+  enableServiceLinks?: boolean;
+  terminationGracePeriodSeconds?: number;
+  activeDeadlineSeconds?: number;
+  preemptionPolicy?: string;
 }
 
 export interface ContainerState {
@@ -245,6 +284,7 @@ export interface ContainerState {
   terminated?: {
     reason?: string;
     exitCode?: number;
+    signal?: number;
     startedAt?: string;
     finishedAt?: string;
     message?: string;
@@ -260,6 +300,7 @@ export interface ContainerStatus {
   imageID?: string;
   state?: ContainerState;
   lastState?: ContainerState;
+  containerID?: string;
 }
 
 export interface Pod extends KubeObject {
@@ -589,7 +630,13 @@ export interface Node extends KubeObject {
 }
 
 export interface KubeEvent extends KubeObject {
-  involvedObject?: { kind?: string; name?: string; namespace?: string; uid?: string };
+  involvedObject?: {
+    kind?: string;
+    name?: string;
+    namespace?: string;
+    uid?: string;
+    fieldPath?: string;
+  };
   reason?: string;
   message?: string;
   type?: string;

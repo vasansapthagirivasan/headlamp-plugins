@@ -19,6 +19,14 @@ export interface Settings {
   zoneLabel: string;
   /** Node labels tried in order for the rack (or other sub-zone failure domain). */
   rackLabels: string[];
+  /** Cluster DNS domain (kubelet --cluster-domain); not visible in the API. */
+  clusterDomain: string;
+  /**
+   * Decode Helm release records (Secrets of type helm.sh/release.v1) to show chart versions and
+   * manifest changes. User-supplied values are dropped as the response arrives, and Secret
+   * objects inside rendered manifests are reduced to key names and value fingerprints.
+   */
+  readHelmReleases: boolean;
 }
 
 const s15 = 15_000;
@@ -33,6 +41,8 @@ export const DEFAULT_SETTINGS: Settings = {
   readTlsSecrets: true,
   zoneLabel: 'topology.kubernetes.io/zone',
   rackLabels: ['topology.kubernetes.io/rack', 'topology.kubernetes.io/subzone', 'rack'],
+  clusterDomain: 'cluster.local',
+  readHelmReleases: true,
 };
 
 export const LIST_REFRESH_OPTIONS = [s15, s30, m1, m5];

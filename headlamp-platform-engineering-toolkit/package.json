@@ -1,7 +1,7 @@
 {
   "name": "headlamp-platform-engineering-toolkit",
-  "version": "0.1.0",
-  "description": "Platform engineering toolkit for Headlamp: pod architecture, service topology, network explorer, dependency and impact graphs, desired-vs-actual drift, storage and PVCs, TLS certificates and topology placement. Read-only, no backend.",
+  "version": "0.2.0",
+  "description": "Platform engineering toolkit for Headlamp: pod architecture, service topology, network explorer, dependency and impact graphs, release management (Argo CD, Flux, Helm, rollouts), desired-vs-actual drift, storage and PVCs, TLS certificates and topology placement. Read-only, no backend.",
   "keywords": [
     "headlamp",
     "headlamp-plugin",
@@ -52,7 +52,9 @@
   },
   "devDependencies": {
     "@iconify-json/mdi": "^1.2.3",
-    "@kinvolk/headlamp-plugin": "^0.14.0"
+    "@kinvolk/headlamp-plugin": "^0.14.0",
+    "@types/js-yaml": "^4.0.9",
+    "js-yaml": "^4.3.3"
   },
   "overrides": {
     "typescript": "5.6.2"

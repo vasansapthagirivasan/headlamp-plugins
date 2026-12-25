@@ -72,6 +72,10 @@ const STYLE: Record<string, KindStyle> = {
   Namespace: { icon: 'mdi:folder-outline', color: '#64748B' },
   External: { icon: 'mdi:cloud-outline', color: '#64748B' },
   Client: { icon: 'mdi:account-outline', color: '#64748B' },
+  Application: { icon: 'mdi:source-branch-sync', color: '#F43F5E' },
+  HelmRelease: { icon: 'mdi:ship-wheel', color: '#F43F5E' },
+  Kustomization: { icon: 'mdi:layers-outline', color: '#F43F5E' },
+  ControllerRevision: { icon: 'mdi:history', color: '#8B5CF6' },
 };
 
 export const kindStyle = (kind: string): KindStyle =>

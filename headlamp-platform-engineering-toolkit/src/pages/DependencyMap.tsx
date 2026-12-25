@@ -80,6 +80,9 @@ const KEYS: SnapshotKey[] = [
   'certificates',
   'issuers',
   'clusterIssuers',
+  'argoApplications',
+  'fluxHelmReleases',
+  'fluxKustomizations',
 ];
 
 const PER_COLUMN = 10;

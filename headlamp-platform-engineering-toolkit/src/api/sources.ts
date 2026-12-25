@@ -91,10 +91,19 @@ export type SourceKey =
   | 'clusterIssuers'
   | 'certificateRequests'
   | 'podMetrics'
-  | 'events';
+  | 'events'
+  | 'controllerRevisions'
+  | 'argoApplications'
+  | 'fluxHelmReleases'
+  | 'fluxKustomizations'
+  | 'gitRepositories';
 
 const GATEWAY = 'gateway.networking.k8s.io/v1';
 const CERT_MANAGER = 'cert-manager.io/v1';
+const ARGO = 'argoproj.io/v1alpha1';
+const FLUX_HELM = 'helm.toolkit.fluxcd.io/v2';
+const FLUX_KUSTOMIZE = 'kustomize.toolkit.fluxcd.io/v1';
+const FLUX_SOURCE = 'source.toolkit.fluxcd.io/v1';
 
 const defs: Array<Omit<Source, 'key'> & { key: SourceKey }> = [
   { key: 'pods', label: 'Pods', path: `/api/v1/pods?${LIST}` },
@@ -287,6 +296,37 @@ const defs: Array<Omit<Source, 'key'> & { key: SourceKey }> = [
     key: 'events',
     label: 'Warning events',
     path: `/api/v1/events?${LIST}&fieldSelector=${encodeURIComponent('type=Warning')}`,
+  },
+  {
+    key: 'controllerRevisions',
+    label: 'ControllerRevisions',
+    path: `/apis/apps/v1/controllerrevisions?${LIST}`,
+    groupVersion: 'apps/v1',
+  },
+  {
+    key: 'argoApplications',
+    label: 'Argo CD Applications',
+    path: `/apis/${ARGO}/applications?${LIST}`,
+    groupVersion: ARGO,
+  },
+  {
+    key: 'fluxHelmReleases',
+    label: 'Flux HelmReleases',
+    path: `/apis/${FLUX_HELM}/helmreleases?${LIST}`,
+    groupVersion: FLUX_HELM,
+  },
+  {
+    key: 'fluxKustomizations',
+    label: 'Flux Kustomizations',
+    path: `/apis/${FLUX_KUSTOMIZE}/kustomizations?${LIST}`,
+    groupVersion: FLUX_KUSTOMIZE,
+  },
+  {
+    key: 'gitRepositories',
+    label: 'Flux GitRepositories',
+    path: `/apis/${FLUX_SOURCE}/gitrepositories?${LIST}`,
+    groupVersion: FLUX_SOURCE,
+    slow: true,
   },
 ];
 

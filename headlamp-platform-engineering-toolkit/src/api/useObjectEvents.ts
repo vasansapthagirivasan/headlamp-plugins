@@ -1,5 +1,6 @@
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useMemo } from 'react';
+import { eventContainer } from '../model/lifecycle';
 import { KubeEvent } from '../model/types';
 import { useSettings } from '../settings';
 import { usePolled } from './usePolled';
@@ -10,7 +11,10 @@ export interface EventRow {
   message: string;
   count: number;
   last: number;
+  first: number;
   source: string;
+  /** The container the event is about (from involvedObject.fieldPath), when it names one. */
+  container?: string;
 }
 
 const time = (e: KubeEvent): number =>
@@ -26,7 +30,9 @@ export function toEventRows(items: KubeEvent[]): EventRow[] {
       message: e.message ?? '',
       count: e.series?.count ?? e.count ?? 1,
       last: time(e),
+      first: Date.parse(e.firstTimestamp ?? e.eventTime ?? '') || time(e),
       source: e.reportingComponent || e.source?.component || '',
+      container: eventContainer(e.involvedObject?.fieldPath),
     }))
     .sort((a, b) => b.last - a.last);
 }

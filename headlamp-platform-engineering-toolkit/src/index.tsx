@@ -7,6 +7,7 @@ import { IntentGraph } from './pages/IntentGraph';
 import { NetworkExplorer } from './pages/NetworkExplorer';
 import { Overview } from './pages/Overview';
 import { PodInspector } from './pages/PodInspector';
+import { Releases } from './pages/Releases';
 import { ServiceTopology } from './pages/ServiceTopology';
 import { Storage } from './pages/Storage';
 import { Topology } from './pages/Topology';
@@ -34,6 +35,7 @@ const PAGES: Record<string, () => React.ReactElement> = {
   [ROUTES.storage]: () => <Storage />,
   [ROUTES.certificates]: () => <Certificates />,
   [ROUTES.topology]: () => <Topology />,
+  [ROUTES.releases]: () => <Releases />,
 };
 
 NAV.forEach(n =>

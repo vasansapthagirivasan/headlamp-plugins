@@ -4,7 +4,7 @@ version: 0.1.0
 name: headlamp-platform-engineering-toolkit
 displayName: Platform Engineering Toolkit
 createdAt: "2026-12-24T22:05:00Z"
-description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture, Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
+description: 'Read-only platform engineering toolkit for Headlamp: Pod architecture (20+ container explorer, port chain, volumes, Pod Security Standards, lifecycle, DNS and policy), Service topology, Ingress / Gateway API and NetworkPolicy connectivity checks, dependency graphs with impact analysis, release management across Argo CD, Flux, Helm and native rollouts with revision comparison, desired-vs-actual drift, PVC and storage troubleshooting, TLS certificate expiry and replica placement across zones. No backend.'
 license: Apache-2.0
 category: monitoring-logging
 homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-platform-engineering-toolkit
@@ -23,6 +23,10 @@ keywords:
   - certificates
   - cert-manager
   - topology
+  - releases
+  - argocd
+  - flux
+  - helm
 provider:
   name: Sapthagirivasan Ganessane
 links:
@@ -31,6 +35,12 @@ links:
   - name: Issues
     url: https://github.com/vasansapthagirivasan/headlamp-plugins/issues
 screenshots:
+  - title: Releases dashboard and timeline
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/releases.jpg
+  - title: What changed between two releases
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/release-compare.jpg
+  - title: Pod Inspector port chain
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/pod-ports.jpg
   - title: Overview
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-platform-engineering-toolkit/docs/screenshots/overview.jpg
   - title: Dependency map and impact analysis
@@ -57,7 +67,7 @@ install: |
           source: https://artifacthub.io/packages/headlamp/vasansapthagirivasan-headlamp-plugins/headlamp-platform-engineering-toolkit
   ```
 
-  The plugin is read-only. Grant users the ClusterRole in deploy/rbac.yaml of the source repository (get / list on workloads, networking, storage, Gateway API and cert-manager; Secrets and nodes/proxy are optional).
+  The plugin is read-only. Grant users the ClusterRole in deploy/rbac.yaml of the source repository (get / list on workloads, networking, storage, Gateway API, cert-manager, Argo CD and Flux; Secrets and nodes/proxy are optional).
 annotations:
   headlamp/plugin/archive-url: https://github.com/vasansapthagirivasan/headlamp-plugins/releases/download/pet-v0.1.0/headlamp-platform-engineering-toolkit-0.1.0.tar.gz
   headlamp/plugin/archive-checksum: sha256:9a0c59c6165b9069b7274f5e3d2b4dc18607b79e0f680c3590a70dd258c47287

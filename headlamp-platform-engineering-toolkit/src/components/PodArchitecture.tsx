@@ -12,6 +12,7 @@ import { ContainerView, PodView, VOLUME_LABEL, VolumeView } from '../model/podAr
 import { IncomingPath, OutgoingTarget } from '../model/podTraffic';
 import { formatCpu, formatMemory } from '../model/quantity';
 import { ROUTES } from '../resources';
+import { COLLAPSE_AT, ContainerTile } from './ContainerExplorer';
 import {
   FONT_SM,
   FONT_XS,
@@ -122,10 +123,20 @@ const Arrow = () => (
   </Box>
 );
 
-function ContainerCard({ c }: { c: ContainerView }) {
+function ContainerCard({ c, onOpen }: { c: ContainerView; onOpen?: () => void }) {
   const color = SEVERITY_COLOR[c.stateSeverity];
   return (
-    <Paper variant="outlined" sx={{ p: GAP_SM, borderRadius: RADIUS, minWidth: 0 }}>
+    <Paper
+      variant="outlined"
+      onClick={onOpen}
+      sx={{
+        p: GAP_SM,
+        borderRadius: RADIUS,
+        minWidth: 0,
+        cursor: onOpen ? 'pointer' : undefined,
+        '&:hover': onOpen ? { borderColor: color } : undefined,
+      }}
+    >
       <Box display="flex" alignItems="center" gap={GAP_XS} mb={GAP_XS}>
         <KindIcon kind="Container" />
         <Typography variant="body2" sx={{ fontWeight: WEIGHT_BOLD }} noWrap>
@@ -183,7 +194,17 @@ function ContainerCard({ c }: { c: ContainerView }) {
   );
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
+const TILE_MIN = 170;
+
+function Group({
+  title,
+  children,
+  compact,
+}: {
+  title: string;
+  children: React.ReactNode;
+  compact?: boolean;
+}) {
   return (
     <Box>
       <Typography
@@ -197,7 +218,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
         display="grid"
         gap={GAP_SM}
         mt={GAP_XS}
-        gridTemplateColumns={`repeat(auto-fill, minmax(${CARD_MIN}px, 1fr))`}
+        gridTemplateColumns={`repeat(auto-fill, minmax(${compact ? TILE_MIN : CARD_MIN}px, 1fr))`}
       >
         {children}
       </Box>
@@ -217,8 +238,18 @@ export function PodArchitecture(props: {
   incoming: IncomingPath[];
   outgoing: OutgoingTarget[];
   isolation: Isolation;
+  onOpenContainer?: (name: string) => void;
 }) {
   const { view } = props;
+  const compact = view.containers.length > COLLAPSE_AT;
+  const open = (c: ContainerView) =>
+    props.onOpenContainer ? () => props.onOpenContainer?.(c.name) : undefined;
+  const card = (c: ContainerView) =>
+    compact ? (
+      <ContainerTile key={c.name} c={c} onOpen={open(c) ?? (() => undefined)} />
+    ) : (
+      <ContainerCard key={c.name} c={c} onOpen={open(c)} />
+    );
   const init = view.containers.filter(c => c.role === 'init');
   const sidecars = view.containers.filter(c => c.role === 'sidecar');
   const apps = view.containers.filter(c => c.role === 'app');
@@ -326,7 +357,10 @@ export function PodArchitecture(props: {
         </Box>
         <Box display="flex" flexDirection="column" gap={GAP_MD}>
           {init.length > 0 && (
-            <Group title={`Init containers (${init.length}) · run in order before the app`}>
+            <Group
+              compact={compact}
+              title={`Init containers (${init.length}) · run in order before the app`}
+            >
               {init.map((c, i) => (
                 <Box key={c.name} display="flex" gap={GAP_XS} alignItems="stretch">
                   <Box
@@ -338,7 +372,7 @@ export function PodArchitecture(props: {
                     {i + 1}.
                   </Box>
                   <Box flex={1} minWidth={0}>
-                    <ContainerCard c={c} />
+                    {card(c)}
                   </Box>
                 </Box>
               ))}
@@ -346,24 +380,24 @@ export function PodArchitecture(props: {
           )}
           {sidecars.length > 0 && (
             <Group
+              compact={compact}
               title={`Native sidecars (${sidecars.length}) · start before and outlive the app`}
             >
-              {sidecars.map(c => (
-                <ContainerCard key={c.name} c={c} />
-              ))}
+              {sidecars.map(card)}
             </Group>
           )}
-          <Group title={`Application containers (${apps.length})`}>
-            {apps.map(c => (
-              <ContainerCard key={c.name} c={c} />
-            ))}
+          <Group compact={compact} title={`Application containers (${apps.length})`}>
+            {apps.map(card)}
           </Group>
           {eph.length > 0 && (
-            <Group title={`Ephemeral containers (${eph.length})`}>
-              {eph.map(c => (
-                <ContainerCard key={c.name} c={c} />
-              ))}
+            <Group compact={compact} title={`Ephemeral containers (${eph.length})`}>
+              {eph.map(card)}
             </Group>
+          )}
+          {compact && (
+            <Typography variant="caption" color="text.secondary">
+              Compact view for {view.containers.length} containers: click one to open its details.
+            </Typography>
           )}
           <Box>
             <Typography

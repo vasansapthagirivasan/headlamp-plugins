@@ -12,6 +12,7 @@ export const ROUTES = {
   storage: 'pet-storage',
   certificates: 'pet-certificates',
   topology: 'pet-topology',
+  releases: 'pet-releases',
 } as const;
 
 export type RouteName = (typeof ROUTES)[keyof typeof ROUTES];
@@ -77,6 +78,14 @@ export const NAV: Module[] = [
     accent: '#EC4899',
   },
   {
+    route: ROUTES.releases,
+    path: '/releases',
+    label: 'Releases',
+    icon: 'mdi:rocket-launch-outline',
+    summary: 'Argo CD, Flux, Helm and rollout history: what changed, when, and what runs now',
+    accent: '#F43F5E',
+  },
+  {
     route: ROUTES.storage,
     path: '/storage',
     label: 'Storage & PVCs',
@@ -131,4 +140,5 @@ export const HEADLAMP_ROUTE: Record<string, string> = {
   GRPCRoute: 'grpcroute',
   IngressClass: 'ingressclass',
   GatewayClass: 'gatewayclass',
+  ControllerRevision: 'controllerRevision',
 };

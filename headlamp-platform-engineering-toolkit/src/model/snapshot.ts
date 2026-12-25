@@ -4,6 +4,13 @@
  * data. A list that could not be read is `null` (unknown), never `[]` (known empty).
  */
 import {
+  ArgoApplication,
+  ControllerRevision,
+  FluxHelmRelease,
+  FluxKustomization,
+  GitRepository,
+} from './release/types';
+import {
   CmCertificate,
   CmCertificateRequest,
   CmIssuer,
@@ -69,6 +76,11 @@ export interface Snapshot {
   certificateRequests: CmCertificateRequest[] | null;
   podMetrics: PodMetrics[] | null;
   events: KubeEvent[] | null;
+  controllerRevisions: ControllerRevision[] | null;
+  argoApplications: ArgoApplication[] | null;
+  fluxHelmReleases: FluxHelmRelease[] | null;
+  fluxKustomizations: FluxKustomization[] | null;
+  gitRepositories: GitRepository[] | null;
 }
 
 export type SnapshotKey = keyof Snapshot;
@@ -110,6 +122,11 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   certificateRequests: null,
   podMetrics: null,
   events: null,
+  controllerRevisions: null,
+  argoApplications: null,
+  fluxHelmReleases: null,
+  fluxKustomizations: null,
+  gitRepositories: null,
 };
 
 /** Builds a snapshot from partial lists (tests and fixtures). */

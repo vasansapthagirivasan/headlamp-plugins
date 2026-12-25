@@ -12,6 +12,7 @@
 import { Finding } from './findings';
 import { selectorMatches } from './labels';
 import { ObjRef, refId } from './owners';
+import { inventoryRefs } from './release/adapters';
 import { allRouteEdges } from './routing';
 import { selectedPods, serviceIndex } from './services';
 import { Snapshot } from './snapshot';
@@ -114,6 +115,9 @@ const KIND_SOURCE: Record<string, keyof Snapshot> = {
   Certificate: 'certificates',
   Issuer: 'issuers',
   ClusterIssuer: 'clusterIssuers',
+  Application: 'argoApplications',
+  HelmRelease: 'fluxHelmReleases',
+  Kustomization: 'fluxKustomizations',
 };
 
 /** Kinds without a namespace: an owner reference to one of them is cluster-wide. */
@@ -484,6 +488,40 @@ export function buildGraph(s: Snapshot): Graph {
   (s.pdbs ?? []).forEach(b => selectPods('PodDisruptionBudget', b, b.spec?.selector, 'protects'));
   (s.networkPolicies ?? []).forEach(np =>
     selectPods('NetworkPolicy', np, np.spec?.podSelector ?? {}, 'policy')
+  );
+
+  // Releases: what an Argo CD Application or a Flux release manages depends on it (deleting the
+  // release prunes its objects). Only objects already in the graph are linked: a release's list
+  // can name kinds the toolkit does not read.
+  const managed = (
+    release: ObjRef,
+    refs: Array<{ kind: string; name: string; namespace?: string }>
+  ) =>
+    refs.forEach(r => {
+      const id = refId({
+        kind: r.kind,
+        namespace: CLUSTER_SCOPED.has(r.kind) ? undefined : r.namespace || undefined,
+        name: r.name,
+      });
+      if (nodes.has(id) && !nodes.get(id)?.missing) link(id, release, 'managed-by', 'release');
+    });
+  (s.argoApplications ?? []).forEach(a =>
+    managed(
+      { kind: 'Application', namespace: a.metadata.namespace, name: a.metadata.name },
+      a.status?.resources ?? []
+    )
+  );
+  (s.fluxHelmReleases ?? []).forEach(h =>
+    managed(
+      { kind: 'HelmRelease', namespace: h.metadata.namespace, name: h.metadata.name },
+      inventoryRefs(h.status?.inventory) ?? []
+    )
+  );
+  (s.fluxKustomizations ?? []).forEach(k =>
+    managed(
+      { kind: 'Kustomization', namespace: k.metadata.namespace, name: k.metadata.name },
+      inventoryRefs(k.status?.inventory) ?? []
+    )
   );
 
   return { nodes, out, in: inn };

@@ -34,7 +34,7 @@ rules:
     resources: ['endpointslices']
     verbs: ['get', 'list']
   - apiGroups: ['apps']
-    resources: ['deployments', 'replicasets', 'statefulsets', 'daemonsets']
+    resources: ['deployments', 'replicasets', 'statefulsets', 'daemonsets', 'controllerrevisions']
     verbs: ['get', 'list']
   - apiGroups: ['batch']
     resources: ['jobs', 'cronjobs']
@@ -57,6 +57,15 @@ rules:
   - apiGroups: ['cert-manager.io'] # optional API: missing CRDs are handled
     resources: ['certificates', 'issuers', 'clusterissuers', 'certificaterequests']
     verbs: ['get', 'list']
+  - apiGroups: ['argoproj.io'] # optional API (Releases): Argo CD Applications
+    resources: ['applications']
+    verbs: ['get', 'list']
+  - apiGroups: ['helm.toolkit.fluxcd.io', 'kustomize.toolkit.fluxcd.io'] # optional API (Releases): Flux
+    resources: ['helmreleases', 'kustomizations']
+    verbs: ['get', 'list']
+  - apiGroups: ['source.toolkit.fluxcd.io'] # optional API (Releases): Git repository URLs
+    resources: ['gitrepositories']
+    verbs: ['get', 'list']
   - apiGroups: ['metrics.k8s.io'] # optional: container CPU / memory usage
     resources: ['pods']
     verbs: ['get', 'list']
@@ -66,8 +75,11 @@ rules:
 # is discarded as the response arrives and is never stored, shown or logged.
 # Note that Kubernetes RBAC cannot restrict "list secrets" to metadata: anyone holding this role
 # can read Secret values with other tools. Grant it only to users who may already read Secrets.
-# Without it, Secret references show as "not verified" and certificate expiry comes from
-# cert-manager status only.
+# The Releases page also uses it: Helm release records are Secrets (labels give revision, status
+# and time; the record of the release you open is decoded for chart versions and manifest
+# changes, with Helm values discarded and Secret values reduced to fingerprints).
+# Without it, Secret references show as "not verified", certificate expiry comes from
+# cert-manager status only, and Helm releases installed by the Helm CLI are not listed.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

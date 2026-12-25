@@ -2,7 +2,8 @@
 
 A read-only Headlamp plugin for platform engineers. It shows how Kubernetes objects relate to each
 other and where they break: Pod internals, Service routing, network policy, dependencies and blast
-radius, desired versus actual state, storage, TLS certificates and replica placement.
+radius, desired versus actual state, releases and what changed between them, storage, TLS
+certificates and replica placement.
 
 It has no backend. Every request goes through Headlamp with your own credentials, so your RBAC
 decides what you see. The plugin never creates, changes or deletes anything.
@@ -11,17 +12,18 @@ decides what you see. The plugin never creates, changes or deletes anything.
 
 ## Modules
 
-| Module                   | What it answers                                                                                                                                                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Overview**             | What is broken right now across all modules? Live status per module and a ranked list of findings.                                                                                                                                                                       |
-| **Pod Inspector**        | What is inside this Pod and what talks to it? Init containers in order, native sidecars, app and ephemeral containers, ports, probes, usage against requests and limits, volumes and mounts, security context, events and diagnostics.                                   |
-| **Service Topology**     | Where does traffic for this Service go? Route → Service → EndpointSlice → Pod → Node, `targetPort` resolved per Pod (named ports included), and endpoint readiness.                                                                                                      |
-| **Network Explorer**     | Ingress and Gateway API routes with backend health and controller status, NetworkPolicy isolation per namespace in plain language, a static **connectivity check** (can Pod A reach Pod B on port N?), a host-port / NodePort heatmap with conflicts, and DNS behaviour. |
-| **Dependency Map**       | What does this object depend on, and what breaks if it goes away? A graph from any object, transitive **impact analysis**, references to objects that do not exist, and ConfigMaps / Secrets / PVCs that nothing references.                                             |
-| **Intent & Drift**       | Did the cluster do what was asked? Desired vs ready replicas, stalled rollouts, Pods left on an old revision, controller lag, HPA-owned replicas and drift from the last `kubectl apply`.                                                                                |
-| **Storage & PVCs**       | Why is this claim Pending? Pod → PVC → PV → StorageClass → CSI driver, provisioning failures from events, Released volumes, Multi-Attach of RWO claims, blocked resizes, mount map and optional real usage from the kubelet.                                             |
-| **Certificates**         | What expires, and where is it served? TLS Secrets parsed in the browser (subject, SANs, issuer, chain, key), cert-manager Certificates and Issuers, hosts the certificate does not cover, and renewal-aware expiry.                                                      |
-| **Topology & Placement** | Will a node or zone failure take this workload down? Zones → racks → nodes, where each replica runs, eligibility from node selectors, affinity, taints and cordons, and spread skew against the workload's own constraints.                                              |
+| Module                   | What it answers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**             | What is broken right now across all modules? Live status per module and a ranked list of findings.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| **Pod Inspector**        | What is inside this Pod and what talks to it? Init containers in order, native sidecars, app and ephemeral containers (a searchable, collapsible explorer for Pods with 20+ containers), image registry / tag / digest / imageID, the full LoadBalancer → NodePort → Service port → targetPort → container port chain with endpoint state, container ↔ volume map, Pod Security Standards, ServiceAccount token, restart history with exit-code meaning, DNS and NetworkPolicy evaluation, and diagnostics split into confirmed failures, risks, observations and unknowns. |
+| **Service Topology**     | Where does traffic for this Service go? Route → Service → EndpointSlice → Pod → Node, `targetPort` resolved per Pod (named ports included), and endpoint readiness.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Network Explorer**     | Ingress and Gateway API routes with backend health and controller status, NetworkPolicy isolation per namespace in plain language, a static **connectivity check** (can Pod A reach Pod B on port N?), a host-port / NodePort heatmap with conflicts, and DNS behaviour.                                                                                                                                                                                                                                                                                                    |
+| **Dependency Map**       | What does this object depend on, and what breaks if it goes away? A graph from any object, transitive **impact analysis**, references to objects that do not exist, and ConfigMaps / Secrets / PVCs that nothing references.                                                                                                                                                                                                                                                                                                                                                |
+| **Releases**             | What is deployed, what changed, and when? Argo CD Applications, Flux HelmReleases and Kustomizations, Helm releases and native rollouts in one dashboard and timeline, with Git commit links, chart and image versions, and a comparison of any two revisions down to Pod-template fields and rendered-manifest objects.                                                                                                                                                                                                                                                    |
+| **Intent & Drift**       | Did the cluster do what was asked? Desired vs ready replicas, stalled rollouts, Pods left on an old revision, controller lag, HPA-owned replicas and drift from the last `kubectl apply`.                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Storage & PVCs**       | Why is this claim Pending? Pod → PVC → PV → StorageClass → CSI driver, provisioning failures from events, Released volumes, Multi-Attach of RWO claims, blocked resizes, mount map and optional real usage from the kubelet.                                                                                                                                                                                                                                                                                                                                                |
+| **Certificates**         | What expires, and where is it served? TLS Secrets parsed in the browser (subject, SANs, issuer, chain, key), cert-manager Certificates and Issuers, hosts the certificate does not cover, and renewal-aware expiry.                                                                                                                                                                                                                                                                                                                                                         |
+| **Topology & Placement** | Will a node or zone failure take this workload down? Zones → racks → nodes, where each replica runs, eligibility from node selectors, affinity, taints and cordons, and spread skew against the workload's own constraints.                                                                                                                                                                                                                                                                                                                                                 |
 
 ### How information is labelled
 
@@ -38,6 +40,14 @@ connectivity check evaluates NetworkPolicy objects. Whether your CNI enforces Ne
 visible in the API.
 
 ## Screenshots
+
+![Releases dashboard and timeline](docs/screenshots/releases.jpg)
+
+![What changed between two releases](docs/screenshots/release-compare.jpg)
+
+![Pod Inspector: Service to container port chain](docs/screenshots/pod-ports.jpg)
+
+![Pod Inspector: 23 containers](docs/screenshots/pod-many-containers.jpg)
 
 ![Dependency map and impact analysis](docs/screenshots/dependencies.jpg)
 
@@ -87,11 +97,11 @@ over between versions.
 
 [deploy/rbac.yaml](deploy/rbac.yaml) contains three ClusterRoles:
 
-| Role                                     | Needed for                                                                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `headlamp-platform-toolkit-viewer`       | Required. `get` and `list` on Pods, Services, EndpointSlices, workloads, policies, storage, Gateway API and cert-manager. |
-| `headlamp-platform-toolkit-secrets`      | Optional. Secret names for broken-reference checks, and TLS certificates for expiry.                                      |
-| `headlamp-platform-toolkit-volume-usage` | Optional. `nodes/proxy` for kubelet volume usage on the Storage page.                                                     |
+| Role                                     | Needed for                                                                                                                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `headlamp-platform-toolkit-viewer`       | Required. `get` and `list` on Pods, Services, EndpointSlices, workloads and ControllerRevisions, policies, storage, Gateway API, cert-manager, Argo CD Applications and Flux objects. |
+| `headlamp-platform-toolkit-secrets`      | Optional. Secret names for broken-reference checks, TLS certificates for expiry, and Helm release records for the Releases page.                                                      |
+| `headlamp-platform-toolkit-volume-usage` | Optional. `nodes/proxy` for kubelet volume usage on the Storage page.                                                                                                                 |
 
 Without a permission the affected module says what it could not read and shows the rest. A
 reference whose kind cannot be listed is marked **not verified**. It is never reported as broken.
@@ -102,12 +112,25 @@ key is dropped as soon as the response arrives and is never stored, shown or log
 RBAC cannot limit `list secrets` to metadata, so grant the optional role only to people who may
 already read Secrets. You can also turn TLS Secret reading off in the plugin settings.
 
+**Helm records.** Helm stores each release revision in a Secret. Its labels (revision, status,
+time) come with the metadata list. Only the record of the release you open is read in full, and
+it is reduced in the browser before anything is kept:
+
+- kept: chart name, chart version, app version, and the rendered manifest;
+- dropped: the values you passed to Helm;
+- reduced: Secret objects inside the manifest keep their key names and a fingerprint of each
+  value.
+
+You can turn decoding off in settings.
+
 ## Settings
 
 Open the gear icon on any page to set:
 
 - how often lists refresh;
 - whether TLS Secrets may be read;
+- whether Helm release records may be decoded (Releases page);
+- the cluster DNS domain;
 - the zone label and rack labels used for topology.
 
 Settings are stored in the browser.
