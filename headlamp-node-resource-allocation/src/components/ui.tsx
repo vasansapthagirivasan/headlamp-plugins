@@ -20,7 +20,7 @@ import { formatPercent } from '../model/quantity';
 import { DEFAULT_THRESHOLDS, LEVEL_COLOR, levelFor } from '../model/thresholds';
 import { EfficiencyBand, efficiencyBand } from '../model/workloads';
 import { NAV } from '../resources';
-import { RESOURCE_COLOR } from './palette';
+import { RESOURCE_HUE, RESOURCE_LABEL, ResourceKind, STRIPES } from './palette';
 import { SettingsDialog } from './SettingsDialog';
 
 /** Request colour: the warning band, or the theme primary while no band applies. */
@@ -32,9 +32,12 @@ export function useRequestColor(): (pct: number | null) => string {
   };
 }
 
-/** Actual-usage colour. Deliberately not a warning colour: usage is not allocation. */
-export function useUsageColor(): string {
-  return RESOURCE_COLOR.used;
+/** Neutral usage colour for bars that mix resources (never a resource hue or a warning colour). */
+const NEUTRAL_USAGE = '#E5E7EB';
+
+/** Actual-usage colour: the resource's hue, or neutral when the bar is not about one resource. */
+export function useUsageColor(resource?: ResourceKind): string {
+  return resource ? RESOURCE_HUE[resource] : NEUTRAL_USAGE;
 }
 
 /** Tab strip linking every plugin page; the active tab follows the URL. */
@@ -80,6 +83,8 @@ export function PageHeader(props: {
   refreshLabel: string;
   onRefresh: () => void;
   loading?: boolean;
+  /** Status chips shown under the title (Ready / NotReady / cordoned / Pending). */
+  pills?: React.ReactNode;
 }) {
   const theme = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -107,6 +112,11 @@ export function PageHeader(props: {
             <Typography variant="body2" color="text.secondary">
               {props.subtitle}
             </Typography>
+          )}
+          {props.pills && (
+            <Box display="flex" gap={0.75} flexWrap="wrap" mt={0.75}>
+              {props.pills}
+            </Box>
           )}
         </Box>
         <Tooltip title={props.refreshLabel}>
@@ -187,6 +197,8 @@ export function StatTile(props: {
   value: React.ReactNode;
   sub?: React.ReactNode;
   tone?: 'default' | 'danger' | 'warning' | 'success';
+  /** Resource hue for the icon (CPU, memory, storage tiles); the tone still colours nothing else. */
+  accent?: string;
   footer?: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -198,6 +210,7 @@ export function StatTile(props: {
       : props.tone === 'success'
       ? theme.palette.success.main
       : theme.palette.text.secondary;
+  const iconColor = props.accent ?? tone;
   return (
     <Paper variant="outlined" sx={{ borderRadius: 2, p: 1.75, height: '100%' }}>
       <Box display="flex" alignItems="center" gap={1} mb={0.75}>
@@ -208,8 +221,8 @@ export function StatTile(props: {
           display="flex"
           alignItems="center"
           justifyContent="center"
-          bgcolor={alpha(tone, 0.12)}
-          color={tone}
+          bgcolor={alpha(iconColor, 0.12)}
+          color={iconColor}
         >
           <Icon icon={props.icon} width={18} />
         </Box>
@@ -329,59 +342,115 @@ export function KindLabel({ kind }: { kind: string }) {
   );
 }
 
-function Swatch({ color, label, outline }: { color: string; label: string; outline?: boolean }) {
+const SWATCH_W = 18;
+const SWATCH_H = 10;
+const SWATCH_TICK = 2;
+const LEGEND_IDLE_ALPHA = 0.38;
+const LEGEND_GREY = '#9CA3AF';
+
+/** A grey sample of one bar shape: the shape, not the colour, carries the meaning. */
+function ShapeSwatch(props: { fill: number; tint?: boolean; stripes?: boolean; tick?: boolean }) {
+  const theme = useTheme();
   return (
-    <Box display="flex" alignItems="center" gap={0.75}>
-      <Box
-        width={14}
-        height={10}
-        borderRadius={0.5}
-        bgcolor={outline ? 'transparent' : color}
-        border={outline ? `1px dashed ${color}` : undefined}
-      />
-      <Typography variant="caption" color="text.secondary">
-        {label}
-      </Typography>
+    <Box
+      position="relative"
+      width={SWATCH_W}
+      height={SWATCH_H}
+      borderRadius={0.5}
+      overflow="hidden"
+      bgcolor={alpha(theme.palette.text.primary, 0.14)}
+    >
+      {props.fill > 0 && (
+        <Box
+          position="absolute"
+          left={0}
+          top={0}
+          bottom={0}
+          width={`${props.fill}%`}
+          bgcolor={props.tint ? alpha(LEGEND_GREY, LEGEND_IDLE_ALPHA) : LEGEND_GREY}
+          sx={props.stripes ? { backgroundImage: STRIPES } : undefined}
+        />
+      )}
+      {props.tick && (
+        <Box
+          position="absolute"
+          top={0}
+          bottom={0}
+          left="60%"
+          width={SWATCH_TICK}
+          bgcolor={theme.palette.common.white}
+        />
+      )}
     </Box>
   );
 }
 
-/**
- * Explains every colour of <AllocationBar />. Show it wherever the bar appears. `free={false}`
- * for bars scaled to a workload's own request, which have no schedulable segment.
- */
-export function Legend({ free = true }: { free?: boolean } = {}) {
-  const theme = useTheme();
+function LegendItem(props: { tip: string; swatch: React.ReactNode; label: string }) {
   return (
-    <Box display="flex" gap={2} flexWrap="wrap" alignItems="center">
-      <Tooltip title="Real-time consumption from the Metrics API (metrics-server)">
-        <Box>
-          <Swatch color={RESOURCE_COLOR.used} label="Used (actual)" />
-        </Box>
-      </Tooltip>
-      <Tooltip title="Requested but not used right now. Still reserved: the scheduler will NOT place other Pods here">
-        <Box>
-          <Swatch color={RESOURCE_COLOR.requested} label="Requested, unused (reserved)" />
-        </Box>
-      </Tooltip>
-      {free && (
-        <Tooltip title="Allocatable minus requests: what the scheduler can still hand out">
-          <Box>
-            <Swatch color={alpha(theme.palette.text.primary, 0.14)} label="Free to schedule" />
-          </Box>
-        </Tooltip>
-      )}
-      <Tooltip title="Usage above the request. Not reserved: CPU is throttled and memory is evicted first under pressure">
-        <Box>
-          <Swatch color={RESOURCE_COLOR.excess} label="Above request" />
-        </Box>
-      </Tooltip>
+    <Tooltip title={props.tip}>
       <Box display="flex" alignItems="center" gap={0.75}>
-        <Box width={2} height={12} bgcolor={theme.palette.text.primary} />
+        {props.swatch}
         <Typography variant="caption" color="text.secondary">
-          100% (overcommitted)
+          {props.label}
         </Typography>
       </Box>
+    </Tooltip>
+  );
+}
+
+const HALF = 50;
+const MOST = 70;
+const ALL = 100;
+
+/**
+ * Explains every colour and shape of <AllocationBar />. Show it wherever the bar appears.
+ * `resources` lists the hues on the page; `free={false}` for bars scaled to a workload's own
+ * request, which have no schedulable segment; `limit={false}` where no limit tick is drawn.
+ */
+export function Legend({
+  free = true,
+  limit = true,
+  resources = ['cpu', 'memory'],
+}: { free?: boolean; limit?: boolean; resources?: ResourceKind[] } = {}) {
+  return (
+    <Box display="flex" gap={2} flexWrap="wrap" alignItems="center">
+      {resources.map(r => (
+        <Box key={r} display="flex" alignItems="center" gap={0.75}>
+          <Box width={SWATCH_H} height={SWATCH_H} borderRadius={0.5} bgcolor={RESOURCE_HUE[r]} />
+          <Typography variant="caption" color="text.secondary">
+            {RESOURCE_LABEL[r]}
+          </Typography>
+        </Box>
+      ))}
+      <LegendItem
+        tip="Requested but not used right now. Still reserved: the scheduler will NOT place other Pods here"
+        swatch={<ShapeSwatch fill={MOST} tint />}
+        label="Requested (reserved)"
+      />
+      <LegendItem
+        tip="Real-time consumption: metrics-server for CPU and memory, kubelet stats for storage"
+        swatch={<ShapeSwatch fill={HALF} />}
+        label="Actual usage"
+      />
+      <LegendItem
+        tip="Usage above the request. Not reserved: CPU is throttled, memory and ephemeral storage are evicted first under pressure"
+        swatch={<ShapeSwatch fill={ALL} stripes />}
+        label="Above request"
+      />
+      {limit && (
+        <LegendItem
+          tip="Sum of container limits. A › at the end means the limits are beyond what the bar shows"
+          swatch={<ShapeSwatch fill={0} tick />}
+          label="Limit (› beyond)"
+        />
+      )}
+      {free && (
+        <LegendItem
+          tip="Allocatable minus requests: what the scheduler can still hand out"
+          swatch={<ShapeSwatch fill={0} />}
+          label="Free to schedule"
+        />
+      )}
     </Box>
   );
 }

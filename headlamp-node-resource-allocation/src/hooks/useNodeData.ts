@@ -2,13 +2,16 @@ import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useMemo } from 'react';
 import { toNode, toNodeUsage, toPod } from '../model/adapters';
 import { buildNodeAllocations, idleRequested } from '../model/aggregate';
+import { ephemeralRows } from '../model/ephemeralRisk';
 import { classifyApiError, metricsUnavailableReason } from '../model/errors';
+import { hostPortsOf, networkAgents } from '../model/network';
 import { buildPodRows } from '../model/podRows';
 import { RawList, RawNode, RawNodeMetrics, RawPod } from '../model/raw';
 import { REFRESH } from '../settings';
 import { PATHS } from './paths';
 import { usePodMetrics } from './usePodMetrics';
 import { usePolled } from './usePolled';
+import { useStorageStats } from './useStorageStats';
 
 /**
  * Everything the node page needs: the node, ITS pods only (server-side field selector, so no
@@ -24,6 +27,7 @@ export function useNodeData(nodeName: string) {
     cluster
   );
   const podMetrics = usePodMetrics();
+  const storageQ = useStorageStats(useMemo(() => [nodeName], [nodeName]));
 
   const node = useMemo(() => (nodeQ.data ? toNode(nodeQ.data) : null), [nodeQ.data]);
   const pods = useMemo(() => (podsQ.data?.items ?? []).map(toPod), [podsQ.data]);
@@ -34,10 +38,13 @@ export function useNodeData(nodeName: string) {
   }, [nodeMetricsQ.data, nodeMetricsQ.error]);
 
   const allocation = useMemo(
-    () => (node ? buildNodeAllocations([node], pods, nodeUsage)[0] : null),
-    [node, pods, nodeUsage]
+    () => (node ? buildNodeAllocations([node], pods, nodeUsage, storageQ.storage)[0] : null),
+    [node, pods, nodeUsage, storageQ.storage]
   );
   const rows = useMemo(() => buildPodRows(pods, podMetrics.podUsage), [pods, podMetrics.podUsage]);
+  const ephRows = useMemo(() => ephemeralRows(pods, storageQ.storage), [pods, storageQ.storage]);
+  const agent = useMemo(() => networkAgents(pods).get(nodeName) ?? null, [pods, nodeName]);
+  const hostPorts = useMemo(() => pods.flatMap(hostPortsOf), [pods]);
   const idle = useMemo(() => idleRequested(pods, podMetrics.podUsage), [pods, podMetrics.podUsage]);
 
   const refresh = useCallback(() => {
@@ -45,7 +52,8 @@ export function useNodeData(nodeName: string) {
     podsQ.refresh();
     nodeMetricsQ.refresh();
     podMetrics.refresh();
-  }, [nodeQ.refresh, podsQ.refresh, nodeMetricsQ.refresh, podMetrics.refresh]);
+    storageQ.refresh();
+  }, [nodeQ.refresh, podsQ.refresh, nodeMetricsQ.refresh, podMetrics.refresh, storageQ.refresh]);
 
   const required = [nodeQ.updatedAt, podsQ.updatedAt];
   const stamps = required.filter((t): t is number => t !== null);
@@ -66,6 +74,14 @@ export function useNodeData(nodeName: string) {
     podsError: podsQ.error,
     metricsNote: metricsUnavailableReason(nodeMetricsQ.error) ?? podMetrics.note,
     usageAvailable: nodeUsage !== null,
+    storageNote: storageQ.note,
+    storageOff: storageQ.off,
+    ephRows,
+    agent,
+    hostPorts,
+    pids: storageQ.storage?.get(nodeName)?.pids ?? null,
+    netRate: storageQ.rates?.node.get(nodeName) ?? null,
+    podRates: storageQ.rates?.pods ?? null,
     loading: nodeQ.loading || podsQ.loading,
     lastUpdated: stamps.length === required.length ? Math.min(...stamps) : null,
     refresh,

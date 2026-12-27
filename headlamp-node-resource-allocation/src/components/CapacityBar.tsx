@@ -6,6 +6,7 @@
 import { alpha, Box, Tooltip, useTheme } from '@mui/material';
 import React from 'react';
 import { formatPercent } from '../model/quantity';
+import { ResourceKind } from './palette';
 import { useRequestColor, useUsageColor } from './ui';
 
 interface Props {
@@ -14,12 +15,14 @@ interface Props {
   height?: number;
   /** Text describing the numbers, for the tooltip and screen readers. */
   label?: string;
+  /** Colours the usage stripe in the resource's hue; neutral when the bar mixes resources. */
+  resource?: ResourceKind;
 }
 
-export function CapacityBar({ requestPct, usagePct, height = 10, label }: Props) {
+export function CapacityBar({ requestPct, usagePct, height = 10, label, resource }: Props) {
   const theme = useTheme();
   const requestColor = useRequestColor()(requestPct);
-  const usageColor = useUsageColor();
+  const usageColor = useUsageColor(resource);
   const scale = Math.max(100, requestPct ?? 0, usagePct ?? 0);
   const w = (pct: number | null) => `${Math.max(0, Math.min(100, ((pct ?? 0) / scale) * 100))}%`;
   const text =

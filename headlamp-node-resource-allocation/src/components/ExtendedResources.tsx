@@ -5,15 +5,15 @@ import { formatMemory, formatPercent, percent } from '../model/quantity';
 import { Panel } from './ui';
 import { UsageBar } from './UsageBar';
 
-/** Shown in the CPU and memory panels already; pods has its own panel. */
-const CORE = new Set(['cpu', 'memory', 'pods']);
+/** CPU, memory and ephemeral storage have their own panels; pods has its own panel. */
+const CORE = new Set(['cpu', 'memory', 'ephemeral-storage', 'pods']);
 const SEMIBOLD = 600;
-const isBytes = (r: string): boolean => r === 'ephemeral-storage' || r.startsWith('hugepages-');
+const isBytes = (r: string): boolean => r.startsWith('hugepages-');
 const formatAmount = (r: string, v: number): string =>
   isBytes(r) ? formatMemory(v) : v.toLocaleString('en-US');
 
 /**
- * GPUs, hugepages, ephemeral-storage and device-plugin resources: requested vs. allocatable.
+ * GPUs, hugepages and device-plugin resources: requested vs. allocatable.
  * These are what "Insufficient nvidia.com/gpu" refers to, and the core panels cannot show them.
  */
 export function ExtendedResources({ node }: { node: NodeAllocation }) {

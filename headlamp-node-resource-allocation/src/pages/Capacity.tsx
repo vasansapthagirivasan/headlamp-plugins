@@ -8,9 +8,9 @@ import { UsageBar } from '../components/UsageBar';
 import { useClusterData } from '../hooks/useClusterData';
 import {
   availableGroupings,
+  FixedGroupBy,
   fragmentation,
   GROUP_LABEL,
-  GroupBy,
   groupNodes,
   GroupRow,
   workloadShapes,
@@ -136,7 +136,7 @@ function GroupTable({ rows }: { rows: GroupRow[] }) {
 export function Capacity() {
   const d = useClusterData();
   const groupings = useMemo(() => availableGroupings(d.allocations), [d.allocations]);
-  const [by, setBy] = useState<GroupBy | null>(null);
+  const [by, setBy] = useState<FixedGroupBy | null>(null);
   const active = by && groupings.includes(by) ? by : groupings[0] ?? 'role';
   const groups = useMemo(() => groupNodes(d.allocations, active), [d.allocations, active]);
   const frag = useMemo(() => fragmentation(d.allocations), [d.allocations]);
@@ -168,8 +168,8 @@ export function Capacity() {
           <FragmentationPanel f={frag} />
           <Panel pad={false} title="Breakdown" icon="mdi:group">
             <Box px={2}>
-              <Tabs value={active} onChange={(_, v: GroupBy) => setBy(v)}>
-                {(groupings.length ? groupings : (['role'] as GroupBy[])).map(g => (
+              <Tabs value={active} onChange={(_, v: FixedGroupBy) => setBy(v)}>
+                {(groupings.length ? groupings : (['role'] as FixedGroupBy[])).map(g => (
                   <Tab key={g} value={g} label={GROUP_LABEL[g]} />
                 ))}
               </Tabs>

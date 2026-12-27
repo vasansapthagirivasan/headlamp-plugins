@@ -1,13 +1,15 @@
 /**
- * The segmented allocation bar used on every page (see model/segments.ts for the geometry):
- * blue = used within request, purple = requested but idle (still reserved), grey = free to
- * schedule, amber = usage above request. A tick marks 100% when requests overcommit the track.
+ * The segmented allocation bar used on every page (see model/segments.ts for the geometry), drawn
+ * in the resource's own hue: solid = used within request, tinted = requested but idle (still
+ * reserved), empty track = free to schedule, striped = usage above request. A white tick marks
+ * the summed limits (a chevron at the end when they exceed what the bar shows) and a thin line
+ * marks 100% when requests or usage overcommit the track.
  */
 import { alpha, Box, Tooltip, Typography, useTheme } from '@mui/material';
 import React from 'react';
 import { formatPercent } from '../model/quantity';
-import { allocationSegments } from '../model/segments';
-import { RESOURCE_COLOR } from './palette';
+import { allocationSegments, limitPosition } from '../model/segments';
+import { RESOURCE_HUE, ResourceKind, STRIPES } from './palette';
 
 /** Segments narrower than this (percent of the bar) get no inline label. */
 const LABEL_MIN_WIDTH = 9;
@@ -16,14 +18,20 @@ const DEFAULT_HEIGHT = 18;
 const TICK_WIDTH = 2;
 const LABEL_WEIGHT = 600;
 const FREE_ALPHA = 0.14;
-const UNMEASURED_ALPHA = 0.85;
+const IDLE_ALPHA = 0.38;
+const UNMEASURED_ALPHA = 0.55;
+const CHEVRON_FONT = 12;
 const FULL = 100;
+const LABELLED_FROM = 16;
 
 interface Props {
+  resource: ResourceKind;
   /** Allocatable (node / cluster) or the workload's own request. */
   track: number | null;
   request: number;
   usage: number | null;
+  /** Summed limits in the same unit; omitted where limits are not meaningful. */
+  limit?: number | null;
   format: (n: number) => string;
   /** Pixel height; labels are drawn from 16px up. */
   height?: number;
@@ -31,11 +39,10 @@ interface Props {
   trackLabel?: string;
 }
 
-const LABELLED_FROM = 16;
-
 function Segment(props: {
   width: number;
   color: string;
+  stripes?: boolean;
   text?: string;
   textColor: string;
   labelled: boolean;
@@ -51,6 +58,7 @@ function Segment(props: {
       justifyContent="center"
       overflow="hidden"
       flexShrink={0}
+      sx={props.stripes ? { backgroundImage: STRIPES } : undefined}
     >
       {props.labelled && props.text && props.width >= LABEL_MIN_WIDTH && (
         <Typography
@@ -71,17 +79,22 @@ function Segment(props: {
 }
 
 export function AllocationBar({
+  resource,
   track,
   request,
   usage,
+  limit,
   format,
   height = DEFAULT_HEIGHT,
   trackLabel = 'allocatable',
 }: Props) {
   const theme = useTheme();
+  const hue = RESOURCE_HUE[resource];
   const s = allocationSegments(track, request, usage);
   const labelled = height >= LABELLED_FROM;
   const freeColor = alpha(theme.palette.text.primary, FREE_ALPHA);
+  const limitAt = limitPosition(limit, track, s.trackEnd);
+  const limitPct = limit === null || limit === undefined || !track ? null : (limit / track) * FULL;
   const usedText =
     s.usedPct === null ? undefined : formatPercent(Math.min(s.usedPct, s.requestPct ?? 0));
   const idleText =
@@ -102,6 +115,11 @@ export function AllocationBar({
       {usage !== null && usage > request && (
         <div>
           Above request: {format(usage - request)} (not reserved, can be throttled / evicted)
+        </div>
+      )}
+      {limit !== undefined && (
+        <div>
+          Limits: {limit === null ? 'N/A' : `${format(limit)} · ${formatPercent(limitPct)}`}
         </div>
       )}
       <div>
@@ -128,27 +146,18 @@ export function AllocationBar({
         overflow="hidden"
         bgcolor={freeColor}
       >
-        <Segment
-          width={s.used}
-          color={RESOURCE_COLOR.used}
-          text={usedText}
-          textColor="#fff"
-          labelled={labelled}
-        />
+        <Segment width={s.used} color={hue} text={usedText} textColor="#111" labelled={labelled} />
         <Segment
           width={s.idle}
-          color={
-            s.usageKnown
-              ? RESOURCE_COLOR.requested
-              : alpha(RESOURCE_COLOR.requested, UNMEASURED_ALPHA)
-          }
+          color={alpha(hue, s.usageKnown ? IDLE_ALPHA : UNMEASURED_ALPHA)}
           text={s.usageKnown ? idleText : formatPercent(s.requestPct)}
-          textColor="#fff"
+          textColor={theme.palette.text.primary}
           labelled={labelled}
         />
         <Segment
           width={s.excess}
-          color={RESOURCE_COLOR.excess}
+          color={hue}
+          stripes
           text={
             s.usedPct === null
               ? undefined
@@ -171,10 +180,67 @@ export function AllocationBar({
             bottom={0}
             width={TICK_WIDTH}
             left={`${s.trackEnd}%`}
-            bgcolor={theme.palette.text.primary}
+            bgcolor={alpha(theme.palette.text.primary, IDLE_ALPHA)}
             title={`100% of ${trackLabel}`}
           />
         )}
+        {typeof limitAt === 'number' && (
+          <Box
+            position="absolute"
+            top={0}
+            bottom={0}
+            width={TICK_WIDTH}
+            left={`calc(${limitAt}% - ${TICK_WIDTH}px)`}
+            bgcolor={theme.palette.common.white}
+          />
+        )}
+        {limitAt === 'beyond' && (
+          <Box
+            position="absolute"
+            right={1}
+            top={0}
+            bottom={0}
+            display="flex"
+            alignItems="center"
+            color={theme.palette.common.white}
+            fontSize={CHEVRON_FONT}
+            fontWeight={LABEL_WEIGHT}
+            lineHeight={1}
+          >
+            ›
+          </Box>
+        )}
+      </Box>
+    </Tooltip>
+  );
+}
+
+/**
+ * Filesystem bar for node disk: solid hue = used of capacity. No request, idle or limit
+ * segments: a filesystem has no scheduler reservation, so drawing one would invent it.
+ */
+export function FsBar({
+  usedPct,
+  height = DEFAULT_HEIGHT,
+  label,
+}: {
+  usedPct: number | null;
+  height?: number;
+  label: string;
+}) {
+  const theme = useTheme();
+  const width = usedPct === null ? 0 : Math.max(0, Math.min(FULL, usedPct));
+  return (
+    <Tooltip title={label}>
+      <Box
+        role="img"
+        aria-label={label}
+        height={height}
+        borderRadius={1}
+        overflow="hidden"
+        bgcolor={alpha(theme.palette.text.primary, FREE_ALPHA)}
+      >
+        <Box height="100%" width={`${width}%`} bgcolor={RESOURCE_HUE.disk} />
       </Box>
     </Tooltip>
   );

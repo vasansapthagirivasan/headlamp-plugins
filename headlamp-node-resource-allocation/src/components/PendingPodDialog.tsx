@@ -56,7 +56,7 @@ const formatShort = (resource: string, amount: number): string => {
 };
 
 /** "cpu short by 1,900m · memory short by 2 GiB" for the failing resources. */
-function shortfallText(v: NodeVerdict): string {
+export function shortfallText(v: NodeVerdict): string {
   return Object.entries(v.shortfall)
     .filter(([, d]) => d < 0)
     .map(([r, d]) => `${r} short by ${formatShort(r, -d)}`)

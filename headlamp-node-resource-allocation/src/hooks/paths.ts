@@ -17,6 +17,8 @@ export const PATHS = {
   nodePods: (node: string) => list('/api/v1/pods', { fieldSelector: `spec.nodeName=${node}` }),
   node: (node: string) => `/api/v1/nodes/${encodeURIComponent(node)}`,
   failedScheduling: list('/api/v1/events', { fieldSelector: 'reason=FailedScheduling' }),
+  /** Sandbox failures, filtered client-side to IP exhaustion. */
+  sandboxFailures: list('/api/v1/events', { fieldSelector: 'reason=FailedCreatePodSandBox' }),
   podEvents: (namespace: string, name: string) =>
     list(`/api/v1/namespaces/${encodeURIComponent(namespace)}/events`, {
       fieldSelector: `involvedObject.name=${name}`,
@@ -36,4 +38,6 @@ export const PATHS = {
   nodeMetrics: '/apis/metrics.k8s.io/v1beta1/nodes',
   nodeMetric: (node: string) => `/apis/metrics.k8s.io/v1beta1/nodes/${encodeURIComponent(node)}`,
   podMetrics: '/apis/metrics.k8s.io/v1beta1/pods',
+  /** Kubelet Summary API through the API server's node proxy (needs get on nodes/proxy). */
+  nodeStats: (node: string) => `/api/v1/nodes/${encodeURIComponent(node)}/proxy/stats/summary`,
 };

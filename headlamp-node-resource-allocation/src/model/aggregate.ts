@@ -2,7 +2,9 @@
  * Per-node and cluster-wide roll-ups. Percentages divide by ALLOCATABLE (what the scheduler can
  * hand out), never capacity, and are not clamped: a node can legitimately exceed 100%.
  */
+import { podIpCapacity } from './cidr';
 import {
+  EPHEMERAL,
   parseResource,
   podRequestsAll,
   PodResources,
@@ -11,6 +13,7 @@ import {
   PodStatusLike,
 } from './podResources';
 import { parseCpuMilli, parseMemoryBytes, parseQuantity, percent } from './quantity';
+import { FsStats, NodeStorage, StorageMap } from './storage';
 
 export interface Taint {
   key: string;
@@ -27,8 +30,16 @@ export interface NodeInfo {
   kubeletVersion?: string;
   osImage?: string;
   arch?: string;
+  /** kubernetes.io/os, so Windows pools can be told apart. */
+  os?: string;
+  /** "spot" / "on-demand" from the provider's label, when present. */
+  capacityType?: string;
   /** Conditions such as MemoryPressure that are currently True. */
   pressures: string[];
+  /** Every node condition with its last transition, for the node page. */
+  conditions?: Array<{ type: string; status: string; reason?: string; since?: string }>;
+  containerRuntime?: string;
+  createdAt?: string;
   /** Cordoned (spec.unschedulable). */
   unschedulable: boolean;
   taintCount: number;
@@ -44,6 +55,8 @@ export interface NodeLike {
   labels?: Record<string, string>;
   taints?: Taint[];
   info?: NodeInfo;
+  /** spec.podCIDRs (or podCIDR): the node's Pod IP ranges when the network plugin uses them. */
+  podCIDRs?: string[];
 }
 
 export interface PodLike {
@@ -85,10 +98,31 @@ export interface NodeAllocation {
   memoryUsage: number | null;
   cpuUsagePct: number | null;
   memoryUsagePct: number | null;
+  /** ephemeral-storage in bytes. Capacity and allocatable come from the Node object. */
+  ephemeralCapacity: number | null;
+  ephemeralAllocatable: number | null;
+  ephemeralRequests: number;
+  ephemeralLimits: number;
+  ephemeralRequestPct: number | null;
+  ephemeralLimitPct: number | null;
+  /** Sum of Pod ephemeral-storage usage (kubelet stats); null when not reported. */
+  ephemeralUsage: number | null;
+  /** Usage ÷ ALLOCATABLE ephemeral-storage, like CPU and memory usage. */
+  ephemeralUsagePct: number | null;
+  /** Node filesystem (statfs); null when the kubelet stats could not be read. */
+  disk: FsStats | null;
+  /** Dedicated image filesystem, only when separate from the root filesystem. */
+  imageFs: FsStats | null;
   podCount: number;
   /** allocatable.pods: the kubelet's max-pods. Hitting it gives "Too many pods". */
   podCapacity: number | null;
   podSlotsPct: number | null;
+  /** Usable Pod IPs in spec.podCIDRs; null when the network plugin does not use podCIDR. */
+  ipCapacity: number | null;
+  /** Pods holding a Pod IP here (scheduled, not terminal, not hostNetwork). */
+  ipUsed: number;
+  ipPct: number | null;
+  podCIDRs: string[];
   /** Pods on this node with no CPU or memory request, so totals are a lower bound. */
   podsWithoutRequests: number;
   /** Requests summed per resource name (cpu milli, others base units, incl. "pods"). */
@@ -138,6 +172,8 @@ interface PodTotals {
   cpuLimits: number;
   memoryRequests: number;
   memoryLimits: number;
+  ephemeralRequests: number;
+  ephemeralLimits: number;
   podsWithoutRequests: number;
   requested: Record<string, number>;
 }
@@ -147,6 +183,8 @@ const emptyTotals = (): PodTotals => ({
   cpuLimits: 0,
   memoryRequests: 0,
   memoryLimits: 0,
+  ephemeralRequests: 0,
+  ephemeralLimits: 0,
   podsWithoutRequests: 0,
   requested: {},
 });
@@ -159,6 +197,8 @@ function totalsFor(pods: PodLike[]): PodTotals {
     t.cpuLimits += r.cpuLimit.value;
     t.memoryRequests += r.memoryRequest.value;
     t.memoryLimits += r.memoryLimit.value;
+    t.ephemeralRequests += r.ephemeralRequest.value;
+    t.ephemeralLimits += r.ephemeralLimit.value;
     if (!r.cpuRequest.defined || !r.memoryRequest.defined) t.podsWithoutRequests++;
     addInto(t.requested, podRequestsAll(pod.spec, pod.status));
     return t;
@@ -178,17 +218,24 @@ export function groupPodsByNode(pods: PodLike[]): Map<string, PodLike[]> {
 export function buildNodeAllocations(
   nodes: NodeLike[],
   pods: PodLike[],
-  nodeUsage: UsageMap
+  nodeUsage: UsageMap,
+  storage: StorageMap = null
 ): NodeAllocation[] {
   const byNode = groupPodsByNode(pods);
 
   return nodes.map(node => {
     const cpuAllocatable = parseCpuMilli(node.allocatable?.cpu);
     const memoryAllocatable = parseMemoryBytes(node.allocatable?.memory);
+    const ephemeralAllocatable = parseMemoryBytes(node.allocatable?.[EPHEMERAL]);
+    const stored: NodeStorage | null = storage?.get(node.name) ?? null;
+    const ephemeralUsage = stored?.ephemeralUsedBytes ?? null;
     const nodePods = byNode.get(node.name) ?? [];
     const t = totalsFor(nodePods);
     const usage = nodeUsage?.get(node.name) ?? null;
     const podCapacity = parseQuantity(node.allocatable?.pods);
+    const ipCapacity = podIpCapacity(node.podCIDRs);
+    // nodePods is already scheduled and non-terminal (groupPodsByNode).
+    const ipUsed = nodePods.filter(p => !p.spec?.hostNetwork).length;
     const info = node.info ?? null;
     return {
       name: node.name,
@@ -210,9 +257,23 @@ export function buildNodeAllocations(
       memoryUsage: usage ? usage.memoryBytes : null,
       cpuUsagePct: usage ? percent(usage.cpuMilli, cpuAllocatable) : null,
       memoryUsagePct: usage ? percent(usage.memoryBytes, memoryAllocatable) : null,
+      ephemeralCapacity: parseMemoryBytes(node.capacity?.[EPHEMERAL]),
+      ephemeralAllocatable,
+      ephemeralRequests: t.ephemeralRequests,
+      ephemeralLimits: t.ephemeralLimits,
+      ephemeralRequestPct: percent(t.ephemeralRequests, ephemeralAllocatable),
+      ephemeralLimitPct: percent(t.ephemeralLimits, ephemeralAllocatable),
+      ephemeralUsage,
+      ephemeralUsagePct: percent(ephemeralUsage, ephemeralAllocatable),
+      disk: stored?.nodeFs ?? null,
+      imageFs: stored?.imageFs ?? null,
       podCount: nodePods.length,
       podCapacity,
       podSlotsPct: percent(nodePods.length, podCapacity),
+      ipCapacity,
+      ipUsed,
+      ipPct: percent(ipUsed, ipCapacity),
+      podCIDRs: node.podCIDRs ?? [],
       podsWithoutRequests: t.podsWithoutRequests,
       requested: t.requested,
       allocatableAll: allocatableMap(node.allocatable),
@@ -231,6 +292,13 @@ export interface ClusterSummary {
   /** Nodes that reported metrics; usage percentages use only these nodes' allocatable. */
   metricsNodes: number;
   pendingPods: number;
+  /** Hardware totals (capacity) of the nodes that report them; reserved = capacity - allocatable. */
+  cpuCapacity: number;
+  memoryCapacity: number;
+  ephemeralCapacity: number;
+  /** Pods holding a Pod IP, and usable IPs, over nodes whose podCIDR is known. */
+  ipUsed: number;
+  ipCapacity: number | null;
   cpuAllocatable: number;
   cpuRequests: number;
   cpuLimits: number;
@@ -243,6 +311,26 @@ export interface ClusterSummary {
   memoryRequestPct: number | null;
   cpuUsagePct: number | null;
   memoryUsagePct: number | null;
+  ephemeralAllocatable: number;
+  ephemeralRequests: number;
+  ephemeralLimits: number;
+  ephemeralRequestPct: number | null;
+  ephemeralLimitPct: number | null;
+  /** Nodes whose kubelet reported ephemeral usage; the usage % covers only these. */
+  ephemeralNodes: number;
+  ephemeralUsage: number | null;
+  ephemeralUsagePct: number | null;
+  /** Node filesystems summed over the nodes that reported them (diskNodes). */
+  diskNodes: number;
+  diskCapacity: number | null;
+  diskUsed: number | null;
+  diskAvailable: number | null;
+  diskUsedPct: number | null;
+  /** Highest single-node disk use: a cluster average hides the one full disk. */
+  diskMaxPct: number | null;
+  diskMaxNode: string | null;
+  /** Count of nodes per pressure condition that is currently True. */
+  pressureCounts: Record<string, number>;
   podCount: number;
   podCapacity: number;
   podSlotsPct: number | null;
@@ -266,6 +354,18 @@ export function summarizeCluster(nodes: NodeAllocation[], pendingPods: number): 
   const memoryRequests = sumBy(nodes, n => n.memoryRequests);
   const cpuUsage = hasUsage ? sumBy(withMetrics, n => n.cpuUsage) : null;
   const memoryUsage = hasUsage ? sumBy(withMetrics, n => n.memoryUsage) : null;
+  const withEphemeral = nodes.filter(n => n.ephemeralUsage !== null);
+  const withDisk = nodes.filter(n => n.disk !== null);
+  const ephemeralAllocatable = sumBy(nodes, n => n.ephemeralAllocatable);
+  const ephemeralRequests = sumBy(nodes, n => n.ephemeralRequests);
+  const ephemeralLimits = sumBy(nodes, n => n.ephemeralLimits);
+  const ephemeralUsage = withEphemeral.length ? sumBy(withEphemeral, n => n.ephemeralUsage) : null;
+  const diskCapacity = withDisk.length ? sumBy(withDisk, n => n.disk?.capacityBytes ?? null) : null;
+  const diskUsed = withDisk.length ? sumBy(withDisk, n => n.disk?.usedBytes ?? null) : null;
+  const fullest = withDisk.reduce<NodeAllocation | null>(
+    (best, n) => ((n.disk?.usedPct ?? -1) > (best?.disk?.usedPct ?? -1) ? n : best),
+    null
+  );
   const podCount = sumBy(nodes, n => n.podCount);
   const podCapacity = sumBy(nodes, n => n.podCapacity);
   return {
@@ -274,6 +374,14 @@ export function summarizeCluster(nodes: NodeAllocation[], pendingPods: number): 
     openNodes: open.length,
     metricsNodes: withMetrics.length,
     pendingPods,
+    cpuCapacity: sumBy(nodes, n => n.cpuCapacity),
+    memoryCapacity: sumBy(nodes, n => n.memoryCapacity),
+    ephemeralCapacity: sumBy(nodes, n => n.ephemeralCapacity),
+    ipUsed: sumBy(
+      nodes.filter(n => n.ipCapacity !== null),
+      n => n.ipUsed
+    ),
+    ipCapacity: nodes.some(n => n.ipCapacity !== null) ? sumBy(nodes, n => n.ipCapacity) : null,
     cpuAllocatable,
     cpuRequests,
     cpuLimits: sumBy(nodes, n => n.cpuLimits),
@@ -292,6 +400,27 @@ export function summarizeCluster(nodes: NodeAllocation[], pendingPods: number): 
       memoryUsage,
       sumBy(withMetrics, n => n.memoryAllocatable)
     ),
+    ephemeralAllocatable,
+    ephemeralRequests,
+    ephemeralLimits,
+    ephemeralRequestPct: percent(ephemeralRequests, ephemeralAllocatable),
+    ephemeralLimitPct: percent(ephemeralLimits, ephemeralAllocatable),
+    ephemeralNodes: withEphemeral.length,
+    ephemeralUsage,
+    ephemeralUsagePct: percent(
+      ephemeralUsage,
+      sumBy(withEphemeral, n => n.ephemeralAllocatable)
+    ),
+    diskNodes: withDisk.length,
+    diskCapacity,
+    diskUsed,
+    diskAvailable: withDisk.length ? sumBy(withDisk, n => n.disk?.availableBytes ?? null) : null,
+    diskUsedPct: percent(diskUsed, diskCapacity),
+    diskMaxPct: fullest?.disk?.usedPct ?? null,
+    diskMaxNode: fullest?.name ?? null,
+    pressureCounts: nodes
+      .flatMap(n => n.info?.pressures ?? [])
+      .reduce<Record<string, number>>((m, p) => ({ ...m, [p]: (m[p] ?? 0) + 1 }), {}),
     podCount,
     podCapacity,
     podSlotsPct: percent(podCount, podCapacity),

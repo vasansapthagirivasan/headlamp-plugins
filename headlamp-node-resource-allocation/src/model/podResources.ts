@@ -15,14 +15,23 @@ import { parseCpuMilli, parseMemoryBytes } from './quantity';
 
 type ResourceList = Record<string, string>;
 
+export interface ContainerPort {
+  containerPort?: number;
+  hostPort?: number;
+  protocol?: string;
+}
+
 export interface ContainerLike {
   name?: string;
   restartPolicy?: string;
+  ports?: ContainerPort[];
   resources?: { requests?: ResourceList; limits?: ResourceList };
 }
 
 export interface PodSpecLike {
   nodeName?: string;
+  /** Shares the node's network namespace: uses no Pod IP, and every containerPort is a host port. */
+  hostNetwork?: boolean;
   containers?: ContainerLike[];
   initContainers?: ContainerLike[];
   overhead?: ResourceList;
@@ -71,6 +80,7 @@ export interface NodeAffinity {
 
 export interface ContainerStatusLike {
   name?: string;
+  ready?: boolean;
   restartCount?: number;
   /** Requests the kubelet has admitted (in-place resize). */
   allocatedResources?: ResourceList;
@@ -105,7 +115,13 @@ export interface PodResources {
   cpuLimit: ResourceValue;
   memoryRequest: ResourceValue;
   memoryLimit: ResourceValue;
+  /** ephemeral-storage in bytes: writable layers, logs and disk-backed emptyDirs. */
+  ephemeralRequest: ResourceValue;
+  ephemeralLimit: ResourceValue;
 }
+
+/** The resource name the scheduler and kubelet use for local ephemeral storage. */
+export const EPHEMERAL = 'ephemeral-storage';
 
 type Kind = 'requests' | 'limits';
 
@@ -191,6 +207,8 @@ export function podResources(spec: PodSpecLike | undefined, status?: PodStatusLi
     cpuLimit: effective(s, 'limits', 'cpu', ctx),
     memoryRequest: effective(s, 'requests', 'memory', ctx),
     memoryLimit: effective(s, 'limits', 'memory', ctx),
+    ephemeralRequest: effective(s, 'requests', EPHEMERAL, ctx),
+    ephemeralLimit: effective(s, 'limits', EPHEMERAL, ctx),
   };
 }
 

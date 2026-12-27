@@ -3,6 +3,7 @@ import { Box, Typography, useTheme } from '@mui/material';
 import React from 'react';
 import { formatPercent } from '../model/quantity';
 import { CapacityBar } from './CapacityBar';
+import { ResourceKind } from './palette';
 import { Metric, Panel, useRequestColor, useUsageColor } from './ui';
 
 export interface CapacityFigures {
@@ -28,11 +29,14 @@ export function CapacityPanel(props: {
   f: CapacityFigures;
   format: (n: number) => string;
   usageAvailable: boolean;
+  resource: ResourceKind;
+  /** Where "Actually used" comes from. */
+  usageHint?: string;
 }) {
   const { f, format } = props;
   const theme = useTheme();
   const requestColor = useRequestColor()(f.requestPct);
-  const usageColor = useUsageColor();
+  const usageColor = useUsageColor(props.resource);
   const overcommit = f.allocatable ? f.limits / f.allocatable : null;
   const reserved = f.capacity && f.allocatable ? f.capacity - f.allocatable : null;
   return (
@@ -65,6 +69,7 @@ export function CapacityPanel(props: {
         requestPct={f.requestPct}
         usagePct={props.usageAvailable ? f.usagePct : null}
         height={14}
+        resource={props.resource}
       />
       <Box display="grid" gridTemplateColumns="repeat(auto-fit, minmax(120px, 1fr))" gap={2} mt={2}>
         <Metric
@@ -75,7 +80,7 @@ export function CapacityPanel(props: {
               ? `${format(f.usage)} · ${formatPercent(f.usagePct)}`
               : 'Unavailable'
           }
-          hint="From metrics.k8s.io. Not a scheduling signal."
+          hint={props.usageHint ?? 'From metrics.k8s.io. Not a scheduling signal.'}
         />
         <Metric
           label="Free to schedule"

@@ -7,6 +7,9 @@ import { useSyncExternalStore } from 'react';
 
 export type PromMode = 'auto' | 'manual' | 'off';
 
+/** Kubelet Summary API (nodes/proxy): 'auto' reads it when RBAC allows, 'off' never asks. */
+export type KubeletStatsMode = 'auto' | 'off';
+
 export interface PromEndpoint {
   namespace: string;
   service: string;
@@ -22,8 +25,13 @@ export interface Settings {
   podMetricsMs: number;
   /** Workload controllers, HPAs, PDBs. */
   objectsMs: number;
+  /** Kubelet storage stats: one request per node, so slower than the lists. */
+  storageMs: number;
+  kubeletStats: KubeletStatsMode;
   promMode: PromMode;
   prom: PromEndpoint;
+  /** Node grouping chosen per cluster ("auto" when absent). */
+  groupBy: Record<string, string>;
 }
 
 const SECOND = 1000;
@@ -39,6 +47,9 @@ export const DEFAULT_SETTINGS: Settings = {
   listsMs: s30,
   podMetricsMs: m2,
   objectsMs: m1,
+  storageMs: m2,
+  kubeletStats: 'auto',
+  groupBy: {},
   promMode: 'auto',
   prom: { namespace: 'monitoring', service: 'prometheus', port: '9090', prefix: '' },
 };
@@ -46,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
 /** Choices offered in the settings dialog. */
 export const LIST_REFRESH_OPTIONS = [s15, s30, m1, m5];
 export const POD_METRICS_REFRESH_OPTIONS = [m1, m2, m5, m10];
+export const STORAGE_REFRESH_OPTIONS = [m1, m2, m5, m10];
 
 const STORAGE_KEY = 'headlamp-node-resource-allocation/settings';
 const listeners = new Set<() => void>();
@@ -59,6 +71,7 @@ function load(): Settings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       prom: { ...DEFAULT_SETTINGS.prom, ...(parsed.prom ?? {}) },
+      groupBy: { ...(parsed.groupBy ?? {}) },
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -100,5 +113,8 @@ export const REFRESH = {
   },
   get objectsMs(): number {
     return current.objectsMs;
+  },
+  get storageMs(): number {
+    return current.storageMs;
   },
 };

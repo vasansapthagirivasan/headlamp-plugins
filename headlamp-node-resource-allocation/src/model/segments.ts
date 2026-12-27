@@ -75,3 +75,19 @@ export function allocationSegments(
     usageKnown: use !== null,
   };
 }
+
+/**
+ * Where the summed limits sit on the drawn bar (percent of the bar), 'beyond' when they are past
+ * its end (overcommitted limits are common), or null when there are no limits or no track.
+ */
+export function limitPosition(
+  limit: number | null | undefined,
+  track: number | null,
+  trackEnd: number
+): number | 'beyond' | null {
+  if (limit === null || limit === undefined || track === null || track <= 0 || limit <= 0) {
+    return null;
+  }
+  const pos = (limit / track) * trackEnd;
+  return pos > FULL ? 'beyond' : pos;
+}

@@ -28,3 +28,16 @@ export function metricsUnavailableReason(err: unknown): string | null {
       return 'Could not read metrics.';
   }
 }
+
+/** Kubelet Summary API failures, worded for the storage columns. */
+export function storageUnavailableReason(err: unknown): string {
+  switch (classifyApiError(err)) {
+    case 'forbidden':
+      return 'No permission to read kubelet stats (needs get on nodes/proxy).';
+    case 'not-found':
+    case 'unavailable':
+      return 'Kubelet stats endpoint unreachable through the API server.';
+    default:
+      return 'Could not read kubelet stats.';
+  }
+}

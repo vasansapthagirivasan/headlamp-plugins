@@ -13,7 +13,12 @@ import {
   YAxis,
 } from 'recharts';
 import { PAGE_MAX_WIDTH, PAGE_PAD, SECTION_GAP } from '../components/layout';
-import { RESOURCE_COLOR, STATUS_COLOR } from '../components/palette';
+import {
+  RESOURCE_COLOR,
+  RESOURCE_HUE,
+  RESOURCE_HUE_LIGHT,
+  STATUS_COLOR,
+} from '../components/palette';
 import { PageHeader, Panel } from '../components/ui';
 import { usePrometheus, usePromQueries } from '../hooks/usePrometheus';
 import { namespaceUsageQuery, PromSeries, TREND_QUERIES, WINDOWS } from '../model/prom';
@@ -222,11 +227,11 @@ export function Trends() {
               windowSec={win.seconds}
               missing={KSM}
               lines={[
-                { key: 'use', name: 'Used', color: RESOURCE_COLOR.used, series: one('cpuUsage') },
+                { key: 'use', name: 'Used', color: RESOURCE_HUE.cpu, series: one('cpuUsage') },
                 {
                   key: 'req',
                   name: 'Requested',
-                  color: RESOURCE_COLOR.requested,
+                  color: RESOURCE_HUE_LIGHT.cpu,
                   series: one('cpuRequests'),
                 },
                 {
@@ -248,13 +253,13 @@ export function Trends() {
                 {
                   key: 'use',
                   name: 'Working set',
-                  color: RESOURCE_COLOR.used,
+                  color: RESOURCE_HUE.memory,
                   series: one('memoryUsage'),
                 },
                 {
                   key: 'req',
                   name: 'Requested',
-                  color: RESOURCE_COLOR.requested,
+                  color: RESOURCE_HUE_LIGHT.memory,
                   series: one('memoryRequests'),
                 },
                 {

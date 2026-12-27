@@ -32,6 +32,25 @@ export function poolOf(labels: Record<string, string>): string | undefined {
   return POOL_LABELS.map(k => labels[k]).find(Boolean);
 }
 
+/**
+ * Spot vs on-demand, normalised across providers: Karpenter and EKS name it, GKE and AKS mark
+ * spot / preemptible nodes with a flag label. Undefined when no provider label is present.
+ */
+export function capacityTypeOf(labels: Record<string, string>): string | undefined {
+  const named = labels['karpenter.sh/capacity-type'] ?? labels['eks.amazonaws.com/capacityType'];
+  if (named) return named.toLowerCase().replace('_', '-');
+  if (labels['cloud.google.com/gke-spot'] === 'true') return 'spot';
+  if (labels['cloud.google.com/gke-preemptible'] === 'true') return 'preemptible';
+  const azure = labels['kubernetes.azure.com/scalesetpriority'];
+  if (azure) return azure.toLowerCase() === 'spot' ? 'spot' : 'regular';
+  return undefined;
+}
+
+function podCIDRsOf(spec: RawNode['spec']): string[] | undefined {
+  if (spec?.podCIDRs?.length) return spec.podCIDRs;
+  return spec?.podCIDR ? [spec.podCIDR] : undefined;
+}
+
 export function toNode(raw: RawNode | undefined): NodeLike {
   const conditions: RawCondition[] = raw?.status?.conditions ?? [];
   const ready = conditions.some(c => c.type === 'Ready' && c.status === 'True');
@@ -53,10 +72,22 @@ export function toNode(raw: RawNode | undefined): NodeLike {
     pool: poolOf(labels),
     kubeletVersion: raw?.status?.nodeInfo?.kubeletVersion,
     osImage: raw?.status?.nodeInfo?.osImage,
-    arch: raw?.status?.nodeInfo?.architecture,
+    arch: raw?.status?.nodeInfo?.architecture ?? labels['kubernetes.io/arch'],
+    os: labels['kubernetes.io/os'],
+    capacityType: capacityTypeOf(labels),
     pressures: conditions
       .filter(c => PRESSURES.includes(c.type ?? '') && c.status === 'True')
       .map(c => c.type as string),
+    conditions: conditions
+      .filter(c => c.type)
+      .map(c => ({
+        type: c.type as string,
+        status: c.status ?? 'Unknown',
+        reason: c.reason,
+        since: c.lastTransitionTime,
+      })),
+    containerRuntime: raw?.status?.nodeInfo?.containerRuntimeVersion,
+    createdAt: raw?.metadata?.creationTimestamp,
     unschedulable: raw?.spec?.unschedulable === true,
     taintCount: taints.length,
     hardTaints: taints.filter(t => t.effect === 'NoSchedule' || t.effect === 'NoExecute').length,
@@ -69,6 +100,7 @@ export function toNode(raw: RawNode | undefined): NodeLike {
     labels,
     taints,
     info,
+    podCIDRs: podCIDRsOf(raw?.spec),
   };
 }
 

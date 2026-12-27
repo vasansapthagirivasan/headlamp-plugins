@@ -13,11 +13,13 @@ import React, { useEffect, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
   getSettings,
+  KubeletStatsMode,
   LIST_REFRESH_OPTIONS,
   POD_METRICS_REFRESH_OPTIONS,
   PromMode,
   saveSettings,
   Settings,
+  STORAGE_REFRESH_OPTIONS,
 } from '../settings';
 
 const SECOND = 1000;
@@ -73,6 +75,43 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               </MenuItem>
             ))}
           </TextField>
+
+          <Typography variant="subtitle2">Storage stats (optional)</Typography>
+          <Typography variant="caption" color="text.secondary">
+            Ephemeral-storage usage and node disk space come from the kubelet Summary API, read with
+            your own permissions (needs get on nodes/proxy). Without it, ephemeral requests and
+            limits are still shown and usage reads N/A.
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <TextField
+              select
+              size="small"
+              label="Kubelet stats"
+              value={draft.kubeletStats}
+              onChange={e =>
+                setDraft({ ...draft, kubeletStats: e.target.value as KubeletStatsMode })
+              }
+              sx={{ flex: 1 }}
+            >
+              <MenuItem value="auto">Read when permitted</MenuItem>
+              <MenuItem value="off">Off</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Refresh"
+              value={draft.storageMs}
+              disabled={draft.kubeletStats === 'off'}
+              onChange={e => setDraft({ ...draft, storageMs: Number(e.target.value) })}
+              sx={{ flex: 1 }}
+            >
+              {STORAGE_REFRESH_OPTIONS.map(ms => (
+                <MenuItem key={ms} value={ms}>
+                  every {label(ms)}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Stack>
 
           <Typography variant="subtitle2">Metrics history (optional)</Typography>
           <Typography variant="caption" color="text.secondary">

@@ -72,6 +72,6 @@ describe('node filters', () => {
       cpuLimits: 120,
       cpuAllocatable: 100,
     });
-    expect(nodeWarnings(overcommitted)).toEqual(['Memory limits > 150% (OOM risk)']);
+    expect(nodeWarnings(overcommitted)).toEqual(['Memory limits 160% of allocatable']);
   });
 });

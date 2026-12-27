@@ -18,6 +18,9 @@ const DECIMAL_SUFFIX: Record<string, number> = {
   E: 1e18,
 };
 
+/** Bytes in one GiB, for capacity labels ("16 vCPU · 64 GiB"). */
+export const GIB = 1024 ** 3;
+
 const BINARY_SUFFIX: Record<string, number> = {
   Ki: 1024,
   Mi: 1024 ** 2,
@@ -90,3 +93,6 @@ export function percent(
 export function formatPercent(pct: number | null): string {
   return pct === null ? NA : `${pct.toFixed(pct >= 100 ? 0 : 1)}%`;
 }
+
+/** Storage bytes (ephemeral storage, filesystems): same binary units as memory. */
+export const formatBytes = formatMemory;

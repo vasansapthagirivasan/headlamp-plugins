@@ -6,6 +6,7 @@
 export type ReasonCategory =
   | 'insufficient-cpu'
   | 'insufficient-memory'
+  | 'insufficient-ephemeral'
   | 'insufficient-other'
   | 'taint'
   | 'node-affinity'
@@ -22,6 +23,7 @@ export type ReasonCategory =
 export const REASON_LABEL: Record<ReasonCategory, string> = {
   'insufficient-cpu': 'Insufficient CPU',
   'insufficient-memory': 'Insufficient memory',
+  'insufficient-ephemeral': 'Insufficient ephemeral storage',
   'insufficient-other': 'Insufficient extended resource',
   taint: 'Untolerated taint',
   'node-affinity': 'Node selector / affinity mismatch',
@@ -42,6 +44,8 @@ export const REASON_HINT: Record<ReasonCategory, string> = {
     'Requests exceed free allocatable CPU. Right-size requests (see Workloads efficiency), add or scale nodes, or check the cluster autoscaler.',
   'insufficient-memory':
     'Requests exceed free allocatable memory. Lower memory requests of idle workloads or add capacity.',
+  'insufficient-ephemeral':
+    'Requests exceed free allocatable ephemeral-storage (node disk minus system reservations). Lower ephemeral-storage requests, move scratch data to a volume, or add nodes with larger disks.',
   'insufficient-other':
     'An extended resource (GPU, hugepages, device) is exhausted or not advertised by any node.',
   taint:
@@ -68,6 +72,7 @@ const PRIORITY: ReasonCategory[] = [
   'volume',
   'insufficient-memory',
   'insufficient-cpu',
+  'insufficient-ephemeral',
   'insufficient-other',
   'topology-spread',
   'pod-affinity',
@@ -82,6 +87,10 @@ const PRIORITY: ReasonCategory[] = [
 const MATCHERS: Array<[RegExp, ReasonCategory]> = [
   [/insufficient cpu/i, 'insufficient-cpu'],
   [/insufficient memory/i, 'insufficient-memory'],
+  // The scheduler's clause for local storage: accepts "3 Insufficient ephemeral-storage",
+  // rejects "Insufficient memory".
+  // https://regex101.com/?regex=insufficient%20ephemeral-storage&flags=i&testString=2%20Insufficient%20ephemeral-storage
+  [/insufficient ephemeral-storage/i, 'insufficient-ephemeral'],
   [/insufficient [\w./-]+/i, 'insufficient-other'],
   [/untolerated taint|had taint .* that the pod didn't tolerate/i, 'taint'],
   [/pod topology spread|topology spread constraints/i, 'topology-spread'],

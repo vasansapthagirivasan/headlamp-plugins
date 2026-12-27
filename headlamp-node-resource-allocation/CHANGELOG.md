@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0
+
+- **Four resources, one colour each, on every page**: CPU purple, memory blue, ephemeral storage
+  green, node disk orange (network stays neutral grey). Inside a bar the shape says which figure
+  it is: tinted requested, solid used, striped above request, white tick for summed limits (`›`
+  beyond the bar).
+- **Overview (redesigned)**: resource cards with capacity, allocatable, requested, used, limits
+  and free; a ranked **Needs attention** list (NotReady, network agent not Ready, Pod IPs
+  exhausted, pressure, nodes full on a resource with the capacity they strand, Pending Pods,
+  memory overcommit, disks ≥ 85%, Pods near their ephemeral limit, cordoned) whose links filter
+  the node table or open the page; **node groups** with an explained auto-pick (node pool, zone,
+  capacity type, instance type, role, architecture / OS, node size, or any label) remembered per
+  cluster; a **cluster capacity** table (capacity, allocatable, reserved, requested, used,
+  limits). Status pills in the header.
+- **Nodes table**: each node shows its capacity; CPU, memory and ephemeral cells show request %,
+  used and requested / allocatable with the limit %; new Ephemeral storage, Node disk space,
+  **Fills first** and **Pod IPs** columns; pressure conditions next to the status; the limits
+  column moved to the column menu (each cell shows its limit). "Disk used ≥" filter and a
+  removable "selected nodes" filter. CSV carries the new figures.
+- **Node detail (redesigned)**: a verdict banner, five resource cards with capacity / allocatable
+  / reserved, "what is using this node" by workload (CPU, memory or ephemeral), conditions with
+  their age, top ephemeral-storage consumers and limits vs free disk, scheduling (Pod slots,
+  taints, host ports, PIDs, reserved), top network talkers.
+- **Pending Pods**: insufficient ephemeral storage is its own reason; a closest-node column with
+  the exact shortfall; requests include ephemeral storage; side panels with reason counts, the
+  largest free block per resource on one node, and what would help.
+- **Reliability**: Pods near their ephemeral-storage limit, Pod IP allocation failures
+  (FailedCreatePodSandBox), and network-plugin agent readiness per node.
+- **Workloads**: the workload panel lists the nodes its Pods run on and what fills first there.
+- **Data**: ephemeral-storage requests and limits follow the scheduler's rules (init containers,
+  sidecars, overhead, resize). Usage, node filesystem, inodes, PIDs and network counters come
+  from the kubelet Summary API through the API server (optional `get nodes/proxy`), at most 6
+  nodes at a time, on its own interval (default 2 min), one shared round for all pages, stopping
+  at the first 403. Pod IPs from `spec.podCIDRs`. Without a source, figures read "not measured";
+  ephemeral storage and node disk are never added together.
+- Memory limits above 100% of allocatable are now flagged (OOM risk with requests ≥ 90%); CPU
+  limits stay at 150%.
+- Settings: storage stats on/off and refresh interval.
+
 ## 0.4.0
 
 - **One design system on every page**: a segmented allocation bar (blue used, purple requested

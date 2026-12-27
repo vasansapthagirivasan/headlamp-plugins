@@ -32,12 +32,17 @@ export interface RawTaint {
 
 export interface RawNode {
   metadata?: RawMeta;
-  spec?: { unschedulable?: boolean; taints?: RawTaint[] };
+  spec?: { unschedulable?: boolean; taints?: RawTaint[]; podCIDR?: string; podCIDRs?: string[] };
   status?: {
     conditions?: RawCondition[];
     capacity?: ResourceList;
     allocatable?: ResourceList;
-    nodeInfo?: { kubeletVersion?: string; osImage?: string; architecture?: string };
+    nodeInfo?: {
+      kubeletVersion?: string;
+      osImage?: string;
+      architecture?: string;
+      containerRuntimeVersion?: string;
+    };
   };
 }
 

@@ -17,7 +17,7 @@ import {
 } from '../model/workloadInsights';
 import { KIND_ROUTE } from '../model/workloads';
 import { AllocationBar } from './AllocationBar';
-import { STATUS_COLOR } from './palette';
+import { ResourceKind, STATUS_COLOR } from './palette';
 import { KindLabel } from './ui';
 
 const { Table, Link } = CommonComponents;
@@ -80,10 +80,12 @@ export function ProvisioningChip({ p }: { p: Provisioning }) {
 }
 
 function ResourceCell({
+  resource,
   req,
   used,
   fmt,
 }: {
+  resource: ResourceKind;
   req: number;
   used: number | null;
   fmt: (n: number) => string;
@@ -99,6 +101,7 @@ function ResourceCell({
       {req > 0 && (
         <Box mt={0.5}>
           <AllocationBar
+            resource={resource}
             track={req}
             request={req}
             usage={used}
@@ -240,6 +243,7 @@ export function WorkloadInsightTable({
         accessorFn: (w: WorkloadInsight) => w.cpuRequest,
         Cell: ({ row }: Cell) => (
           <ResourceCell
+            resource="cpu"
             req={row.original.cpuRequest}
             used={row.original.cpuUsage}
             fmt={formatCpu}
@@ -253,6 +257,7 @@ export function WorkloadInsightTable({
         accessorFn: (w: WorkloadInsight) => w.memoryRequest,
         Cell: ({ row }: Cell) => (
           <ResourceCell
+            resource="memory"
             req={row.original.memoryRequest}
             used={row.original.memoryUsage}
             fmt={formatMemory}

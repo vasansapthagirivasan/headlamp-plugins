@@ -58,7 +58,8 @@ describe('fragmentation and grouping', () => {
       ['general', 2, 2],
       ['batch', 1, 0],
     ]);
-    expect(availableGroupings(nodes)).toEqual(['pool', 'role']);
+    // Node size comes from capacity, so it is always on offer.
+    expect(availableGroupings(nodes)).toEqual(['pool', 'role', 'size']);
   });
 });
 

@@ -4,8 +4,9 @@
 # the USERS or GROUPS who use the plugin (not to Headlamp's service account, unless Headlamp runs
 # with a shared service-account token).
 #
-# Nothing here can create, change or delete anything. Deliberately NOT requested:
-#   nodes/proxy (kubelet/cAdvisor access: equivalent to exec on every node), secrets, pods/exec.
+# Nothing here can create, change or delete anything. Deliberately NOT requested: secrets,
+# pods/exec. nodes/proxy is a separate OPTIONAL role below (kubelet access: close to exec on every
+# node), needed only for ephemeral-storage usage and node disk space.
 #
 # Degradation when a rule is missing:
 #   events                -> scheduler messages fall back to the Pod's PodScheduled condition
@@ -17,6 +18,8 @@
 #   persistentvolumeclaims-> the Pending pre-check cannot say whether a PVC is bound
 #   services, services/proxy (optional) -> no Prometheus / VictoriaMetrics history: Trends and the
 #                            history-based Right-Sizing are disabled, everything else works
+#   nodes/proxy (optional) -> ephemeral-storage usage and node disk space read N/A; ephemeral
+#                            requests and limits are still shown
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -79,6 +82,21 @@ rules:
     verbs: ['get', 'list']
   - apiGroups: ['']
     resources: ['services/proxy']
+    verbs: ['get']
+---
+# OPTIONAL: ephemeral-storage usage and node filesystem (capacity, used, available, inodes) from the
+# kubelet Summary API. The plugin only GETs /api/v1/nodes/<node>/proxy/stats/summary, but RBAC
+# cannot narrow nodes/proxy to a path: this reaches the whole kubelet API on every node. Bind it
+# only to people you would trust with node access. Without it the storage columns read N/A.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-node-resource-allocation-kubelet-stats
+  labels:
+    app.kubernetes.io/name: headlamp-node-resource-allocation
+rules:
+  - apiGroups: ['']
+    resources: ['nodes/proxy']
     verbs: ['get']
 ---
 # Example binding to a group from your identity provider. Edit before applying.

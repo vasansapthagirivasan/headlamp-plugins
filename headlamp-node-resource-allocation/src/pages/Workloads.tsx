@@ -348,6 +348,7 @@ export function Workloads() {
         pdbAvailable={d.objects.pdbAvailable}
         clusterCpu={d.summary.cpuAllocatable}
         clusterMem={d.summary.memoryAllocatable}
+        nodes={d.allocations}
         onClose={() => setOpenKey(null)}
       />
     </Box>

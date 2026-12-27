@@ -38,6 +38,7 @@ describe('scheduling message parsing', () => {
       'volume',
     ],
     ['0/5 nodes are available: 5 Insufficient nvidia.com/gpu.', 'insufficient-other'],
+    ['0/2 nodes are available: 2 Insufficient ephemeral-storage.', 'insufficient-ephemeral'],
     ['0/5 nodes are available: 5 node(s) had volume node affinity conflict.', 'volume'],
     ['0/3 nodes are available: 3 Too many pods.', 'pod-capacity'],
     ['something the scheduler never said', 'unknown'],

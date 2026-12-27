@@ -15,7 +15,14 @@ import { HealthChip } from '../components/WorkloadInsightTable';
 import { useReliabilityData } from '../hooks/useReliabilityData';
 import { formatAge } from '../model/age';
 import { NodeAllocation } from '../model/aggregate';
-import { formatCpu, formatMemory, formatPercent, percent } from '../model/quantity';
+import {
+  EphemeralRow,
+  IMMINENT_PCT as EPH_IMMINENT_PCT,
+  NEAR_LIMIT_PCT as EPH_NEAR_PCT,
+  nearLimit,
+} from '../model/ephemeralRisk';
+import { AgentState, IpFailure } from '../model/network';
+import { formatBytes, formatCpu, formatMemory, formatPercent, percent } from '../model/quantity';
 import {
   DISRUPTION_LABEL,
   DisruptionFinding,
@@ -42,7 +49,10 @@ type Section =
   | 'limits'
   | 'disruptions'
   | 'nodes'
-  | 'hpa';
+  | 'hpa'
+  | 'ephemeral'
+  | 'ips'
+  | 'agents';
 type Cell<T> = { row: { original: T } };
 const TILE_MIN = 200;
 const ICON_GAP = 0.5;
@@ -265,6 +275,10 @@ const SECTION_HELP: Record<Section, string> = {
     'Workloads whose controller reports fewer ready replicas than desired, failed Jobs, stuck rollouts (Progressing=False), pending pods, crash loops or repeated restarts.',
   nodes:
     'Nodes that are NotReady, cordoned or report MemoryPressure, DiskPressure, PIDPressure or NetworkUnavailable. NotReady nodes are tainted by the node lifecycle controller and evict pods after the toleration period.',
+  ephemeral: `Pods at or above ${EPH_NEAR_PCT}% of their ephemeral-storage limit (kubelet stats: writable layer, logs, disk-backed emptyDir). The kubelet evicts a Pod the moment it passes the limit.`,
+  ips: 'FailedCreatePodSandBox events that name Pod IP exhaustion ("no IP addresses available", "range is full"). The node\'s Pod IP range is full: Pods stay ContainerCreating although CPU and memory fit.',
+  agents:
+    'The network-plugin agent Pod on each node, matched by its DaemonSet name (Cilium, Calico, Flannel, AWS VPC CNI and others). This is an inference: an agent this list does not know is not shown. A node whose agent is not Ready may give new Pods no network.',
   hpa: 'HorizontalPodAutoscalers that cannot scale (AbleToScale=False), cannot read their metrics (ScalingActive=False), or are pinned at maxReplicas while limited.',
 };
 
@@ -346,6 +360,121 @@ function WorkloadHealthTable({ rows }: { rows: WorkloadInsight[] }) {
     []
   );
   return <Table data={rows} columns={columns as never} emptyMessage="Every workload is healthy" />;
+}
+
+function EphemeralTable({ rows }: { rows: EphemeralRow[] }) {
+  const columns = useMemo(
+    () => [
+      { id: 'pod', header: 'Pod', accessorFn: (r: EphemeralRow) => r.name },
+      { id: 'ns', header: 'Namespace', accessorFn: (r: EphemeralRow) => r.namespace },
+      {
+        id: 'node',
+        header: 'Node',
+        accessorFn: (r: EphemeralRow) => r.node,
+        Cell: ({ row }: Cell<EphemeralRow>) => <NodeLink name={row.original.node} />,
+      },
+      {
+        id: 'used',
+        header: 'Used / limit',
+        accessorFn: (r: EphemeralRow) => r.usedBytes,
+        Cell: ({ row }: Cell<EphemeralRow>) =>
+          `${formatBytes(row.original.usedBytes)} / ${formatBytes(row.original.limitBytes)}`,
+      },
+      {
+        id: 'pct',
+        header: 'Of limit',
+        accessorFn: (r: EphemeralRow) => r.pct ?? 0,
+        Cell: ({ row }: Cell<EphemeralRow>) => (
+          <Chip
+            size="small"
+            variant="outlined"
+            color={(row.original.pct ?? 0) >= EPH_IMMINENT_PCT ? 'error' : 'warning'}
+            label={`${formatPercent(row.original.pct)}${
+              (row.original.pct ?? 0) >= EPH_IMMINENT_PCT ? ' · eviction imminent' : ''
+            }`}
+          />
+        ),
+      },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={rows}
+      columns={columns as never}
+      emptyMessage="No Pod is near its ephemeral-storage limit"
+    />
+  );
+}
+
+function IpFailureTable({ rows }: { rows: IpFailure[] }) {
+  const columns = useMemo(
+    () => [
+      { id: 'pod', header: 'Pod', accessorFn: (r: IpFailure) => r.pod },
+      { id: 'ns', header: 'Namespace', accessorFn: (r: IpFailure) => r.namespace },
+      {
+        id: 'msg',
+        header: 'Event',
+        accessorFn: (r: IpFailure) => r.message,
+        Cell: ({ row }: Cell<IpFailure>) => (
+          <Typography variant="body2" sx={{ whiteSpace: 'normal' }}>
+            {row.original.message}
+          </Typography>
+        ),
+      },
+      { id: 'count', header: 'Count', accessorFn: (r: IpFailure) => r.count },
+      {
+        id: 'last',
+        header: 'Last seen',
+        accessorFn: (r: IpFailure) => r.last ?? '',
+        Cell: ({ row }: Cell<IpFailure>) =>
+          row.original.last ? `${formatAge(row.original.last)} ago` : '—',
+      },
+    ],
+    []
+  );
+  return <Table data={rows} columns={columns as never} emptyMessage="No IP allocation failures" />;
+}
+
+function AgentTable({ rows }: { rows: Array<[string, AgentState]> }) {
+  const columns = useMemo(
+    () => [
+      {
+        id: 'node',
+        header: 'Node',
+        accessorFn: (r: [string, AgentState]) => r[0],
+        Cell: ({ row }: Cell<[string, AgentState]>) => <NodeLink name={row.original[0]} />,
+      },
+      { id: 'agent', header: 'Network agent', accessorFn: (r: [string, AgentState]) => r[1].name },
+      { id: 'pod', header: 'Pod', accessorFn: (r: [string, AgentState]) => r[1].pod },
+      {
+        id: 'ready',
+        header: 'Ready',
+        accessorFn: (r: [string, AgentState]) => (r[1].ready ? 'Ready' : 'not Ready'),
+        Cell: ({ row }: Cell<[string, AgentState]>) => (
+          <Chip
+            size="small"
+            variant="outlined"
+            color={row.original[1].ready ? 'success' : 'error'}
+            label={row.original[1].ready ? 'Ready' : 'not Ready'}
+          />
+        ),
+      },
+      {
+        id: 'restarts',
+        header: 'Restarts',
+        accessorFn: (r: [string, AgentState]) => r[1].restarts,
+      },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={rows}
+      columns={columns as never}
+      emptyMessage="No known network-plugin agent found (it may use a name this plugin does not know)"
+    />
+  );
 }
 
 function NodeHealthTable({ rows }: { rows: NodeAllocation[] }) {
@@ -445,6 +574,12 @@ export function Reliability() {
     n => !n.ready || n.info?.unschedulable || (n.info?.pressures ?? []).length
   );
   const badHpas = d.objects.hpas.filter(h => h.problems.length);
+  const ephNear = useMemo(() => nearLimit(d.ephRows), [d.ephRows]);
+  const agents = useMemo(
+    () => [...d.agents.entries()].sort((a, b) => Number(a[1].ready) - Number(b[1].ready)),
+    [d.agents]
+  );
+  const agentsDown = agents.filter(([, a]) => !a.ready).length;
   const tabs: Array<{ id: Section; label: string; count: number }> = [
     { id: 'oom', label: 'OOMKilled', count: d.oom.length },
     { id: 'restarts', label: 'Restarts', count: d.restarts.length },
@@ -454,6 +589,9 @@ export function Reliability() {
     { id: 'disruptions', label: 'Evictions & disruptions', count: d.disrupted.length },
     { id: 'nodes', label: 'Node readiness', count: badNodes.length },
     { id: 'hpa', label: 'HPA problems', count: badHpas.length },
+    { id: 'ephemeral', label: 'Near ephemeral limit', count: ephNear.length },
+    { id: 'ips', label: 'IP allocation failures', count: d.ipFailures.length },
+    { id: 'agents', label: 'Network agents', count: agentsDown },
   ];
 
   const body: Record<Section, React.ReactNode> = {
@@ -464,6 +602,19 @@ export function Reliability() {
     restarts: <RestartsTable rows={d.restarts} />,
     workloads: <WorkloadHealthTable rows={unhealthy} />,
     nodes: <NodeHealthTable rows={badNodes} />,
+    ephemeral: d.storage.available ? (
+      <EphemeralTable rows={ephNear} />
+    ) : (
+      <Alert severity="info">
+        Needs kubelet stats (get on nodes/proxy){d.storage.note ? `: ${d.storage.note}` : '.'}
+      </Alert>
+    ),
+    ips: d.eventsReadable ? (
+      <IpFailureTable rows={d.ipFailures} />
+    ) : (
+      <Alert severity="info">Cannot read events (needs list on events).</Alert>
+    ),
+    agents: <AgentTable rows={agents} />,
     hpa: d.objects.hpaAvailable ? (
       <HpaTable rows={badHpas} />
     ) : (

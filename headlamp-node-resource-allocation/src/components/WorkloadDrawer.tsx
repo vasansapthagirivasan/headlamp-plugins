@@ -20,13 +20,15 @@ import {
   Tabs,
   Tooltip,
   Typography,
+  useTheme,
 } from '@mui/material';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PATHS } from '../hooks/paths';
 import { usePolled } from '../hooks/usePolled';
 import { PodRow, toEvent } from '../model/adapters';
 import { formatAge } from '../model/age';
-import { podKey, Usage } from '../model/aggregate';
+import { NodeAllocation, podKey, Usage } from '../model/aggregate';
+import { BOTTLENECK_LABEL, bottleneckOf } from '../model/bottleneck';
 import { podResources } from '../model/podResources';
 import { qosOf } from '../model/qos';
 import { formatCpu, formatMemory, formatPercent, percent } from '../model/quantity';
@@ -36,6 +38,8 @@ import { HpaInfo, PdbInfo } from '../model/workloadObjects';
 import { HEADLAMP_ROUTES, ROUTES } from '../resources';
 import { REFRESH } from '../settings';
 import { AllocationBar } from './AllocationBar';
+import { BOTTLENECK_COLOR } from './overview';
+import { ResourceKind } from './palette';
 import { Legend } from './ui';
 import { HealthChip, ProvisioningChip } from './WorkloadInsightTable';
 
@@ -72,6 +76,7 @@ function Tile({ label, value, sub }: { label: string; value: React.ReactNode; su
 }
 
 function ResourceBlock(props: {
+  resource: ResourceKind;
   label: string;
   req: number;
   used: number | null;
@@ -90,6 +95,7 @@ function ResourceBlock(props: {
       </Box>
       {props.req > 0 ? (
         <AllocationBar
+          resource={props.resource}
           track={props.req}
           request={props.req}
           usage={props.used}
@@ -199,6 +205,7 @@ function Overview({
         <Legend free={false} />
       </Box>
       <ResourceBlock
+        resource="cpu"
         label="CPU"
         req={w.cpuRequest}
         used={w.cpuUsage}
@@ -207,6 +214,7 @@ function Overview({
         fmt={formatCpu}
       />
       <ResourceBlock
+        resource="memory"
         label="Memory"
         req={w.memoryRequest}
         used={w.memoryUsage}
@@ -509,6 +517,68 @@ function Pdbs({ pdbs, available }: { pdbs: PdbInfo[]; available: boolean }) {
   );
 }
 
+/** The nodes this workload's Pods run on, with what fills first there. */
+function WherePodsRun({ pods, nodes }: { pods: PodRow[]; nodes: NodeAllocation[] }) {
+  const theme = useTheme();
+  const byName = new Map(nodes.map(n => [n.name, n]));
+  const counts = pods
+    .filter(p => p.nodeName)
+    .reduce(
+      (m, p) => m.set(p.nodeName as string, (m.get(p.nodeName as string) ?? 0) + 1),
+      new Map<string, number>()
+    );
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (!rows.length) return null;
+  const zones = new Set(rows.map(([n]) => byName.get(n)?.info?.zone).filter(Boolean));
+  return (
+    <Box mt={2}>
+      <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+        Where its Pods run
+      </Typography>
+      {rows.map(([node, count]) => {
+        const n = byName.get(node);
+        const b = n ? bottleneckOf(n) : null;
+        const color = b
+          ? BOTTLENECK_COLOR(b.kind, theme.palette.text.secondary)
+          : theme.palette.text.secondary;
+        return (
+          <Box
+            key={node}
+            display="flex"
+            alignItems="center"
+            gap={1}
+            py={0.6}
+            borderBottom={`1px solid ${theme.palette.divider}`}
+          >
+            <Link routeName={ROUTES.node} params={{ name: node }}>
+              {node}
+            </Link>
+            <Typography variant="caption" color="text.secondary" flex={1}>
+              {[n?.info?.zone, `${count} Pod${count === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+            </Typography>
+            {b && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={
+                  b.full
+                    ? `node full on ${BOTTLENECK_LABEL[b.kind]}`
+                    : `${BOTTLENECK_LABEL[b.kind]} ${formatPercent(b.pct)}`
+                }
+                sx={{ color, borderColor: color }}
+              />
+            )}
+          </Box>
+        );
+      })}
+      <Typography variant="caption" color="text.secondary" component="div" mt={0.5}>
+        Spread over {rows.length} node{rows.length === 1 ? '' : 's'}
+        {zones.size ? ` in ${zones.size} zone${zones.size === 1 ? '' : 's'}` : ''}.
+      </Typography>
+    </Box>
+  );
+}
+
 export function WorkloadDrawer(props: {
   workload: WorkloadInsight | null;
   pods: PodRow[];
@@ -517,6 +587,8 @@ export function WorkloadDrawer(props: {
   pdbAvailable: boolean;
   clusterCpu: number;
   clusterMem: number;
+  /** Node allocations, for "where its Pods run" (optional so other callers stay valid). */
+  nodes?: NodeAllocation[];
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<TabId>('overview');
@@ -556,7 +628,10 @@ export function WorkloadDrawer(props: {
             <Tab value="pdb" label={`PDB${w.pdbs.length ? ` (${w.pdbs.length})` : ''}`} />
           </Tabs>
           {tab === 'overview' && (
-            <Overview w={w} clusterCpu={props.clusterCpu} clusterMem={props.clusterMem} />
+            <>
+              <Overview w={w} clusterCpu={props.clusterCpu} clusterMem={props.clusterMem} />
+              {props.nodes && <WherePodsRun pods={props.pods} nodes={props.nodes} />}
+            </>
           )}
           {tab === 'pods' && <Pods pods={props.pods} usage={props.usage} />}
           {tab === 'events' && <Events w={w} open={!!w} />}
