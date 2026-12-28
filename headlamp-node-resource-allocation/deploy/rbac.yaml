@@ -14,6 +14,7 @@
 #                            near-limit checks marked unavailable
 #   apps, batch           -> workloads still rolled up from pods; desired / ready replicas, Job
 #                            and CronJob state, stuck rollouts not shown for that kind
+#   apps replicasets      -> Pods of operator-owned ReplicaSets show the ReplicaSet, not its owner
 #   autoscaling, policy   -> HPA and PDB tabs explain that they cannot read them
 #   persistentvolumeclaims-> the Pending pre-check cannot say whether a PVC is bound
 #   services, services/proxy (optional) -> no Prometheus / VictoriaMetrics history: Trends and the
@@ -50,6 +51,11 @@ rules:
   - apiGroups: ['apps']
     resources: ['deployments', 'statefulsets', 'daemonsets']
     verbs: ['get', 'list']
+  # ReplicaSet owners (metadata only), only listed when Pods belong to a ReplicaSet that is not a
+  # Deployment's (operators). Argo Rollouts are recognised without it.
+  - apiGroups: ['apps']
+    resources: ['replicasets']
+    verbs: ['list']
   - apiGroups: ['batch']
     resources: ['jobs', 'cronjobs']
     verbs: ['get', 'list']

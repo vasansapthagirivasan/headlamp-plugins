@@ -10,6 +10,7 @@ import {
   oomFindings,
   restartFindings,
 } from '../model/risks';
+import { standalonePods } from '../model/standalone';
 import { REFRESH } from '../settings';
 import { PATHS } from './paths';
 import { usePolled } from './usePolled';
@@ -36,6 +37,10 @@ export function useReliabilityData() {
   );
   const disrupted = useMemo(() => disruptions(base.pods, failed), [base.pods, failed]);
   const restarts = useMemo(() => restartFindings(base.pods), [base.pods]);
+  const standalone = useMemo(
+    () => standalonePods(base.pods, base.ephRows),
+    [base.pods, base.ephRows]
+  );
 
   return {
     ...base,
@@ -44,6 +49,7 @@ export function useReliabilityData() {
     limits,
     disrupted,
     restarts,
+    standalone,
     failedError: failedQ.error,
     failedErrorKind: failedQ.error ? classifyApiError(failedQ.error) : null,
     refresh: () => {

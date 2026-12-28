@@ -126,6 +126,16 @@ describe('aggregateWorkloads', () => {
       ['Pod', 1],
     ]);
   });
+  it('orders kind counts by count, then by kind name', () => {
+    const kinds = ['Pod', 'Deployment', 'StatefulSet', 'Deployment', 'Pod', 'DaemonSet'];
+    expect(kindCounts(kinds.map(kind => ({ kind })))).toEqual([
+      ['Deployment', 2],
+      ['Pod', 2],
+      ['DaemonSet', 1],
+      ['StatefulSet', 1],
+    ]);
+    expect(kindCounts([])).toEqual([]);
+  });
   it('skips finished pods entirely', () => {
     const done = aggregateWorkloads(
       [pod('j', { kind: 'Job', name: 'once' }, '1', { phase: 'Succeeded' })],

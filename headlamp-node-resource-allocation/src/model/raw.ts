@@ -14,6 +14,8 @@ export interface RawMeta {
   creationTimestamp?: string;
   deletionTimestamp?: string;
   ownerReferences?: Array<{ kind: string; name: string; controller?: boolean }>;
+  /** Field managers; the first entry is the client that created the object. */
+  managedFields?: Array<{ manager?: string; operation?: string }>;
 }
 
 export interface RawCondition {

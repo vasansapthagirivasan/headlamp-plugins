@@ -4,6 +4,7 @@ import { buildInsights } from '../model/workloadInsights';
 import { aggregateNamespaces, aggregateWorkloads } from '../model/workloads';
 import { useClusterData } from './useClusterData';
 import { usePodMetrics } from './usePodMetrics';
+import { useReplicaSetOwners } from './useReplicaSetOwners';
 import { useWorkloadObjects } from './useWorkloadObjects';
 
 /** Cluster data, the shared PodMetrics list and the controller objects (HPA, PDB). */
@@ -11,13 +12,14 @@ export function useWorkloadData() {
   const base = useClusterData();
   const metrics = usePodMetrics();
   const obj = useWorkloadObjects();
+  const rsOwners = useReplicaSetOwners(base.pods);
   const alloc = useMemo(
     () => ({ cpu: base.summary.cpuAllocatable, memory: base.summary.memoryAllocatable }),
     [base.summary.cpuAllocatable, base.summary.memoryAllocatable]
   );
   const workloads = useMemo(
-    () => aggregateWorkloads(base.pods, metrics.podUsage, alloc, obj.cronOwners),
-    [base.pods, metrics.podUsage, alloc, obj.cronOwners]
+    () => aggregateWorkloads(base.pods, metrics.podUsage, alloc, obj.cronOwners, rsOwners),
+    [base.pods, metrics.podUsage, alloc, obj.cronOwners, rsOwners]
   );
   const insights = useMemo(
     () => buildInsights(workloads, obj.objects, obj.hpas, obj.pdbs, obj.cronOwned),
@@ -38,6 +40,7 @@ export function useWorkloadData() {
     namespaces,
     idle,
     objects: obj,
+    rsOwners,
     podUsage: metrics.podUsage,
     containerUsage: metrics.containerUsage,
     podUsageAvailable: metrics.available,

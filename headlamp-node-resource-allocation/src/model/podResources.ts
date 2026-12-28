@@ -45,6 +45,7 @@ export interface PodSpecLike {
     name?: string;
     persistentVolumeClaim?: { claimName?: string };
     ephemeral?: unknown;
+    emptyDir?: { medium?: string; sizeLimit?: string };
   }>;
   topologySpreadConstraints?: Array<{
     maxSkew?: number;

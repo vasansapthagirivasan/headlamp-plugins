@@ -71,6 +71,8 @@ export interface WorkloadObject {
   active: number;
   /** Controller conditions that are False/True in a bad way (e.g. Progressing=False). */
   problems: string[];
+  /** The object's own controller, such as an operator's custom resource; absent when none. */
+  managedBy?: { kind: string; name: string };
 }
 
 export const workloadKey = (namespace: string, kind: string, name: string): string =>
@@ -115,6 +117,14 @@ function availableOf(kind: string, w: RawWorkload): number | null {
   return null;
 }
 
+/** The controlling ownerReference (controller: true), as Kubernetes defines "the owner". */
+export function controllerOf(
+  meta: RawMeta | undefined
+): { kind: string; name: string } | undefined {
+  const ref = meta?.ownerReferences?.find(r => r.controller);
+  return ref ? { kind: ref.kind, name: ref.name } : undefined;
+}
+
 export function toWorkloadObject(kind: string, raw: RawWorkload | undefined): WorkloadObject {
   const w = raw ?? {};
   const namespace = w.metadata?.namespace ?? '';
@@ -141,6 +151,7 @@ export function toWorkloadObject(kind: string, raw: RawWorkload | undefined): Wo
     jobFailedMessage: failed?.status === 'True' ? failed.message ?? failed.reason : undefined,
     active: activeCount(w.status?.active),
     problems: problemsOf(kind, w),
+    managedBy: controllerOf(w.metadata),
   };
 }
 

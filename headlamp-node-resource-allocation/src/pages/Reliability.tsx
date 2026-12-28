@@ -34,6 +34,7 @@ import {
   RestartFinding,
   RESTARTS_LISTED,
 } from '../model/risks';
+import { STALE_DAYS, StandalonePod, standaloneSummary } from '../model/standalone';
 import { HEALTH_SEVERITY, WorkloadInsight } from '../model/workloadInsights';
 import { HpaInfo } from '../model/workloadObjects';
 import { HEADLAMP_ROUTES, ROUTES } from '../resources';
@@ -52,7 +53,8 @@ type Section =
   | 'hpa'
   | 'ephemeral'
   | 'ips'
-  | 'agents';
+  | 'agents'
+  | 'standalone';
 type Cell<T> = { row: { original: T } };
 const TILE_MIN = 200;
 const ICON_GAP = 0.5;
@@ -263,6 +265,66 @@ function DisruptionsTable({ rows }: { rows: DisruptionFinding[] }) {
   return <Table data={rows} columns={columns as never} enableGlobalFilter={false} />;
 }
 
+type StandaloneRow = Omit<StandalonePod, 'node'> & { pod: string; node?: string };
+
+function StandaloneTable({ rows }: { rows: StandalonePod[] }) {
+  const data: StandaloneRow[] = useMemo(
+    () => rows.map(r => ({ ...r, pod: r.name, node: r.node ?? undefined })),
+    [rows]
+  );
+  const columns = useMemo(
+    () => [
+      ...podColumns<StandaloneRow>(),
+      {
+        id: 'age',
+        header: 'Age',
+        accessorFn: (r: StandaloneRow) => r.ageDays ?? -1,
+        Cell: ({ row }: Cell<StandaloneRow>) => formatAge(row.original.createdAt),
+      },
+      { id: 'createdBy', header: 'Created by', accessorFn: (r: StandaloneRow) => r.createdBy },
+      {
+        id: 'requests',
+        header: 'Requests',
+        accessorFn: (r: StandaloneRow) => r.cpuRequest,
+        Cell: ({ row }: Cell<StandaloneRow>) =>
+          row.original.cpuRequest || row.original.memoryRequest
+            ? `${formatCpu(row.original.cpuRequest)} · ${formatMemory(row.original.memoryRequest)}`
+            : 'no requests',
+      },
+      {
+        id: 'local',
+        header: 'Local data',
+        accessorFn: (r: StandaloneRow) => r.ephemeralUsedBytes ?? -1,
+        Cell: ({ row }: Cell<StandaloneRow>) => {
+          const r = row.original;
+          const used =
+            r.ephemeralUsedBytes === null ? '' : ` · ${formatBytes(r.ephemeralUsedBytes)} used`;
+          return r.emptyDirs ? `${r.emptyDirs} emptyDir${used}` : `none${used}`;
+        },
+      },
+      {
+        id: 'risk',
+        header: 'Risk',
+        accessorFn: (r: StandaloneRow) => r.risks.join(' · '),
+        Cell: ({ row }: Cell<StandaloneRow>) => (
+          <Typography variant="body2" sx={{ whiteSpace: 'normal' }}>
+            {row.original.risks.join(' · ') || '—'}
+          </Typography>
+        ),
+      },
+    ],
+    []
+  );
+  return (
+    <Table
+      data={data}
+      columns={columns as never}
+      enableGlobalFilter={false}
+      emptyMessage="Every Pod has a controller"
+    />
+  );
+}
+
 const SECTION_HELP: Record<Section, string> = {
   oom: 'Containers the kernel killed for exceeding their memory limit (state or lastState = OOMKilled). Raise the limit to cover the peak working set, or fix the leak. Restart count includes restarts for any reason.',
   exposure:
@@ -279,6 +341,7 @@ const SECTION_HELP: Record<Section, string> = {
   ips: 'FailedCreatePodSandBox events that name Pod IP exhaustion ("no IP addresses available", "range is full"). The node\'s Pod IP range is full: Pods stay ContainerCreating although CPU and memory fit.',
   agents:
     'The network-plugin agent Pod on each node, matched by its DaemonSet name (Cilium, Calico, Flannel, AWS VPC CNI and others). This is an inference: an agent this list does not know is not shown. A node whose agent is not Ready may give new Pods no network.',
+  standalone: `Pods no controller owns (created with kubectl run, kubectl debug or a bare manifest). If their node is drained, fails or is replaced they are deleted and not recreated anywhere, and emptyDir data goes with them. Static (mirror) Pods are not listed: the kubelet restarts them. Older than ${STALE_DAYS} days usually means forgotten.`,
   hpa: 'HorizontalPodAutoscalers that cannot scale (AbleToScale=False), cannot read their metrics (ScalingActive=False), or are pinned at maxReplicas while limited.',
 };
 
@@ -580,6 +643,7 @@ export function Reliability() {
     [d.agents]
   );
   const agentsDown = agents.filter(([, a]) => !a.ready).length;
+  const lone = useMemo(() => standaloneSummary(d.standalone), [d.standalone]);
   const tabs: Array<{ id: Section; label: string; count: number }> = [
     { id: 'oom', label: 'OOMKilled', count: d.oom.length },
     { id: 'restarts', label: 'Restarts', count: d.restarts.length },
@@ -592,6 +656,7 @@ export function Reliability() {
     { id: 'ephemeral', label: 'Near ephemeral limit', count: ephNear.length },
     { id: 'ips', label: 'IP allocation failures', count: d.ipFailures.length },
     { id: 'agents', label: 'Network agents', count: agentsDown },
+    { id: 'standalone', label: 'Standalone Pods', count: d.standalone.length },
   ];
 
   const body: Record<Section, React.ReactNode> = {
@@ -615,6 +680,7 @@ export function Reliability() {
       <Alert severity="info">Cannot read events (needs list on events).</Alert>
     ),
     agents: <AgentTable rows={agents} />,
+    standalone: <StandaloneTable rows={d.standalone} />,
     hpa: d.objects.hpaAvailable ? (
       <HpaTable rows={badHpas} />
     ) : (
@@ -720,6 +786,15 @@ export function Reliability() {
               tone={d.disrupted.length ? 'warning' : 'default'}
               sub="Preempted, evicted or drained"
             />
+            <Box onClick={() => setSection('standalone')} sx={{ cursor: 'pointer' }}>
+              <StatTile
+                icon="mdi:link-variant-off"
+                label="Standalone Pods"
+                value={lone.count}
+                tone={lone.stale || lone.withLocalData ? 'warning' : 'default'}
+                sub={`Not recreated if their node goes · ${lone.stale} older than ${STALE_DAYS} days · ${lone.withLocalData} with emptyDir`}
+              />
+            </Box>
           </Box>
 
           <Panel pad={false}>

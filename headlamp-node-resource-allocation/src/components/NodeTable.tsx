@@ -35,6 +35,7 @@ import { formatBytes, formatCpu, formatMemory, formatPercent } from '../model/qu
 import { FsStats } from '../model/storage';
 import { ROUTES } from '../resources';
 import { AllocationBar, FsBar } from './AllocationBar';
+import { LONG_LIST_ROWS } from './layout';
 import { BOTTLENECK_COLOR } from './overview';
 import { RESOURCE_HUE, ResourceKind } from './palette';
 import { RequestChip } from './ui';
@@ -833,6 +834,7 @@ export function NodeTable({
       <Table
         data={data}
         columns={columns as any}
+        rowsPerPage={LONG_LIST_ROWS}
         initialState={{
           sorting: [{ id: 'cpuRequestPct', desc: true }],
           columnVisibility: {

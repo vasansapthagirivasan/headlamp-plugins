@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { ALL, distinct, filterPodRows, formatResource, PodRowData } from '../model/podRows';
 import { formatCpu, formatMemory } from '../model/quantity';
 import { HEADLAMP_ROUTES } from '../resources';
+import { LONG_LIST_ROWS } from './layout';
 
 const { Table, Link } = CommonComponents;
 
@@ -150,6 +151,7 @@ export function PodTable({
         data={filtered}
         columns={columns as any}
         initialState={{ sorting: [{ id: 'cpuRequest', desc: true }] }}
+        rowsPerPage={LONG_LIST_ROWS}
         enableGlobalFilter
         emptyMessage="No pods match the current filters"
       />

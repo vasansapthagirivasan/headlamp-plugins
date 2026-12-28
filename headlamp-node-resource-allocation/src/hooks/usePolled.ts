@@ -33,11 +33,13 @@ export function clearPolledCache(): void {
  * Polls a Kubernetes API path through Headlamp's authenticated proxy (so the user's own RBAC
  * applies). Skips ticks while the tab is hidden and refreshes on return. Passing `null` as the
  * path disables the poller. A manual refresh() refetches WITHOUT clearing what is on screen.
+ * `accept` overrides the Accept header, for example to ask for metadata-only lists.
  */
 export function usePolled<T>(
   path: string | null,
   intervalMs: number,
-  cluster: string | null
+  cluster: string | null,
+  accept?: string
 ): Polled<T> {
   // Re-render when the refresh settings change, so the interval below picks up the new value.
   useSettings();
@@ -74,7 +76,8 @@ export function usePolled<T>(
       setLoading(true);
       try {
         // autoLogoutOnAuthError=false: a 403 on one panel must not sign the user out.
-        const result = await ApiProxy.request(path, {}, false, true);
+        const options = accept ? { headers: { Accept: accept } } : {};
+        const result = await ApiProxy.request(path, options, false, true);
         if (cancelled) return;
         const now = Date.now();
         cache.set(key, { data: result, updatedAt: now });
@@ -103,7 +106,7 @@ export function usePolled<T>(
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [path, key, intervalMs, nonce]);
+  }, [path, key, intervalMs, nonce, accept]);
 
   return { data, error, updatedAt, loading, refresh };
 }

@@ -14,14 +14,42 @@ signed-in user's own permissions.
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Overview**     | Capacity, allocatable, requested, used and limits for CPU, memory, ephemeral storage and node disk; a ranked **Needs attention** list; node groups (auto-detected pool, zone, capacity type, instance type, role, architecture, node size, or any label); a cluster capacity table; and the node table with what **fills first** on each node and its Pod IP headroom. |
 | **Node detail**  | A one-line verdict ("Full on Memory: 1.2 GiB left") with the capacity it strands; CPU, memory, ephemeral, node disk and Pod IP cards with capacity / allocatable / reserved; what is using the node by workload; conditions, top ephemeral-storage consumers, limits vs free disk, host ports, PIDs, network throughput; workloads and Pods.                           |
-| **Workloads**    | Requests vs. usage, provisioning class and health per Deployment, StatefulSet, DaemonSet, Job, CronJob and standalone Pod. A side panel shows pods, events, HPA and PDB.                                                                                                                                                                                               |
+| **Workloads**    | Requests vs. usage, provisioning class and health per workload under its real owner (Deployment, StatefulSet, DaemonSet, Job, CronJob, Argo Rollout, operator resources, standalone Pod). Multi-term search, kind chips, shareable filter links and CSV export. A side panel shows pods, events, HPA and PDB.                                                          |
 | **Capacity**     | How many more replicas of a workload (or a custom size) fit, on which nodes, and which resource runs out first; fragmentation; breakdown by node pool, zone, instance type and role.                                                                                                                                                                                   |
-| **Reliability**  | OOMKilled and restarting containers, eviction exposure (ranked like the kubelet does), containers at a limit, Pods near their ephemeral-storage limit, Pod IP allocation failures, network-agent readiness, evictions, unhealthy workloads, node readiness and HPA problems.                                                                                           |
+| **Reliability**  | OOMKilled and restarting containers, eviction exposure (ranked like the kubelet does), containers at a limit, Pods near their ephemeral-storage limit, Pod IP allocation failures, network-agent readiness, evictions, unhealthy workloads, node readiness, HPA problems and standalone Pods (no controller recreates them).                                           |
 | **Pending Pods** | Pending pods grouped by the scheduler's reason (including insufficient ephemeral storage), the closest node and exactly what it lacks, the largest free block of each resource on a single node, what would help, and a per-node pre-check of the filters that can be evaluated exactly.                                                                               |
 | **Right-Sizing** | With Prometheus or VictoriaMetrics: per-container request recommendations from 1–30 days of history (P95 CPU, peak memory, CFS throttling) with a confidence level. Without it: what the current snapshot can say, and no numbers to apply.                                                                                                                            |
 | **Trends**       | With Prometheus or VictoriaMetrics: usage vs requests vs allocatable, CPU throttling, pending pods and node count, top namespaces, for 1 h to 30 d.                                                                                                                                                                                                                    |
 
 ![Node detail](docs/screenshots/node-detail.jpg)
+
+### Finding workloads
+
+Each search term is a chip (type it, then press Enter):
+
+| Term              | Matches                                        |
+| ----------------- | ---------------------------------------------- |
+| `db`              | name, namespace, kind or a label contains "db" |
+| `ns:shop, team-a` | namespace contains shop **or** team-a          |
+| `kind:state`      | kind starts with "state" (StatefulSet)         |
+| `label:tier=db`   | a label `key=value` contains the value         |
+| `-test`           | excludes anything `test` would match           |
+
+Plain words are alternatives (`db` `web` = db **or** web); different fields must all match
+(`db` `ns:shop` = db **in** shop). Generated labels (UIDs, template hashes, Pod indexes) are not
+searched, so `db` does not match a random `controller-uid`. Each row says why it matched.
+
+The **Namespace** and **Kind** filters take several values, and the **kind chips** above the table
+(`Deployment 168 · StatefulSet 21 · Pod 6 …`) combine the same way. The filter is kept in the URL:
+**Copy link** shares the exact view, and **Export CSV** downloads the rows shown. Long lists show
+50 rows per page (100 or 250 selectable).
+
+Workloads appear under their top owner: Argo Rollouts are recognised from their
+`rollouts-pod-template-hash` label (all revisions in one row), and other ReplicaSets are resolved
+through their ownerReferences from a metadata-only ReplicaSet list, fetched only when needed.
+Controllers that an operator manages say so ("managed by Kafka kafka").
+
+![Workloads search](docs/screenshots/workloads.jpg)
 
 ![Capacity](docs/screenshots/capacity.jpg)
 
@@ -147,6 +175,7 @@ it:
 | `events`                                                      | get, list | Scheduler messages fall back to the Pod's `PodScheduled` condition; Pod IP allocation failures are not shown. |
 | `metrics.k8s.io` `nodes`, `pods`                              | get, list | Requests and limits still shown; usage-based views are marked unavailable.                                    |
 | `apps`, `batch` controllers                                   | get, list | Workloads still rolled up from pods; no desired replicas or Job state.                                        |
+| `apps` `replicasets` (metadata only)                          | list      | Pods of non-Deployment ReplicaSets (operators) show their ReplicaSet instead of its owner.                    |
 | `horizontalpodautoscalers`, `poddisruptionbudgets`            | get, list | HPA / PDB tabs explain that they cannot read them.                                                            |
 | `persistentvolumeclaims`                                      | get, list | The Pending check cannot tell whether a PVC is bound.                                                         |
 | `services`, `services/proxy` (optional, monitoring namespace) | get       | No usage history: Trends and history-based Right-Sizing are off.                                              |
@@ -188,6 +217,8 @@ number of pods and is tested at 70 nodes × 60 pods, and at 500 nodes × 15,000 
 
 ## Troubleshooting
 
+- **Only Deployments appear in Workloads**: other kinds may be on later pages (the table is sorted
+  by CPU request). Use the kind chips or the Kind filter; the chip counts show every kind found.
 - **The plugin is not in the sidebar after installing**: open Settings → Plugins. If it is listed as
   incompatible from an earlier install, run `localStorage.removeItem('headlampPluginSettings')` in
   the browser console and reload.

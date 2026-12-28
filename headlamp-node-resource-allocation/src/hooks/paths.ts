@@ -28,6 +28,8 @@ export const PATHS = {
   deployments: list('/apis/apps/v1/deployments'),
   statefulSets: list('/apis/apps/v1/statefulsets'),
   daemonSets: list('/apis/apps/v1/daemonsets'),
+  /** Requested metadata-only, and only when Pods belong to ReplicaSets of no Deployment. */
+  replicaSets: list('/apis/apps/v1/replicasets'),
   jobs: list('/apis/batch/v1/jobs'),
   cronJobs: list('/apis/batch/v1/cronjobs'),
   hpas: list('/apis/autoscaling/v2/horizontalpodautoscalers'),

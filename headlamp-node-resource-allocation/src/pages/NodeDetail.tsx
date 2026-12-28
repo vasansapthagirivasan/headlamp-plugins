@@ -4,6 +4,7 @@ import { Alert, Box, Chip, Tab, Tabs, Tooltip, Typography } from '@mui/material'
 import React, { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { ExtendedResources } from '../components/ExtendedResources';
+import { KindChips } from '../components/KindChips';
 import { PAGE_MAX_WIDTH, PAGE_PAD, SECTION_GAP } from '../components/layout';
 import {
   CompositionPanel,
@@ -21,12 +22,13 @@ import { cardColumns, twoColumns, useElementWidth } from '../components/responsi
 import { Metric, PageHeader, Panel } from '../components/ui';
 import { WorkloadTable } from '../components/WorkloadTable';
 import { useNodeData } from '../hooks/useNodeData';
+import { useReplicaSetOwners } from '../hooks/useReplicaSetOwners';
 import { formatAge } from '../model/age';
 import { nodeVerdict } from '../model/attention';
 import { limitsVsDisk } from '../model/ephemeralRisk';
 import { countQoS } from '../model/qos';
 import { GIB } from '../model/quantity';
-import { aggregateWorkloads } from '../model/workloads';
+import { aggregateWorkloads, kindCounts } from '../model/workloads';
 import { HEADLAMP_ROUTES, ROUTES } from '../resources';
 import { REFRESH } from '../settings';
 
@@ -55,13 +57,23 @@ export function NodeDetail() {
     [d.pods]
   );
   const qos = useMemo(() => countQoS(active), [active]);
+  const rsOwners = useReplicaSetOwners(d.pods);
+  const [kinds, setKinds] = useState<string[]>([]);
   const workloads = useMemo(
     () =>
-      aggregateWorkloads(d.pods, d.podUsage, {
-        cpu: a?.cpuAllocatable ?? 0,
-        memory: a?.memoryAllocatable ?? 0,
-      }),
-    [d.pods, d.podUsage, a?.cpuAllocatable, a?.memoryAllocatable]
+      aggregateWorkloads(
+        d.pods,
+        d.podUsage,
+        { cpu: a?.cpuAllocatable ?? 0, memory: a?.memoryAllocatable ?? 0 },
+        undefined,
+        rsOwners
+      ),
+    [d.pods, d.podUsage, a?.cpuAllocatable, a?.memoryAllocatable, rsOwners]
+  );
+  const kindTally = useMemo(() => kindCounts(workloads), [workloads]);
+  const shownWorkloads = useMemo(
+    () => (kinds.length ? workloads.filter(w => kinds.includes(w.kind)) : workloads),
+    [workloads, kinds]
   );
   const verdict = useMemo(() => (a ? nodeVerdict(a) : null), [a]);
   const limits = useMemo(() => (a ? limitsVsDisk(a, d.ephRows) : null), [a, d.ephRows]);
@@ -232,7 +244,15 @@ export function NodeDetail() {
                 </Box>
                 <Box p={2}>
                   {tab === 'workloads' ? (
-                    <WorkloadTable rows={workloads} emptyMessage="No workloads on this node" />
+                    <>
+                      <Box mb={1.5}>
+                        <KindChips tally={kindTally} selected={kinds} onChange={setKinds} />
+                      </Box>
+                      <WorkloadTable
+                        rows={shownWorkloads}
+                        emptyMessage="No workloads on this node"
+                      />
+                    </>
                   ) : (
                     <PodTable rows={d.rows} usageAvailable={d.usageAvailable} />
                   )}

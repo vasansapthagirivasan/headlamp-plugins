@@ -1,7 +1,8 @@
 /**
- * Rolls Pods up into the workloads that own them, without listing ReplicaSets or Jobs:
+ * Rolls Pods up into the workloads that own them, usually without listing ReplicaSets or Jobs:
  * a ReplicaSet named "<deploy>-<pod-template-hash>" belongs to Deployment <deploy>, and a Job
- * named "<cronjob>-<minutes since epoch>" belongs to CronJob <cronjob>.
+ * named "<cronjob>-<minutes since epoch>" belongs to CronJob <cronjob>. Other ReplicaSets
+ * (Argo Rollouts, operators) are resolved through their own ownerReferences.
  */
 import { PodRow } from './adapters';
 import { countsTowardNode, isPending, Usage } from './aggregate';
@@ -30,19 +31,57 @@ export function isScheduledTime(minutes: number, nowMs: number = Date.now()): bo
   return minutes >= EARLIEST_SCHEDULE_MIN && minutes <= nowMs / MS_PER_MINUTE + SCHEDULE_SLACK_MIN;
 }
 
+/** Argo Rollouts names its ReplicaSets "<rollout>-<hash>" and labels Pods with the hash. */
+const ROLLOUT_HASH_LABEL = 'rollouts-pod-template-hash';
+
+/** "<rs>-<hash>" -> "<rs>" when the Pod's hash label confirms the suffix; otherwise null. */
+function stripHash(rs: string, hash: string | undefined): string | null {
+  return hash && rs.endsWith(`-${hash}`) ? rs.slice(0, -(hash.length + 1)) : null;
+}
+
+/**
+ * ReplicaSets that are not a Deployment's: their own controller (a Rollout, an operator's
+ * resource) is the workload. Looked up in the ReplicaSet owners when listed, else by label.
+ */
+function replicaSetOwner(
+  pod: PodRow,
+  rs: WorkloadRef,
+  rsOwners?: Map<string, WorkloadRef>
+): WorkloadRef {
+  const listed = rsOwners?.get(`${pod.namespace}/${rs.name}`);
+  if (listed) return listed;
+  const rollout = stripHash(rs.name, pod.labels?.[ROLLOUT_HASH_LABEL]);
+  return rollout ? { kind: 'Rollout', name: rollout } : rs;
+}
+
+/** True when some Pod belongs to a ReplicaSet whose owner cannot be told from its labels. */
+export function needsReplicaSetOwners(pods: PodRow[]): boolean {
+  return pods.some(
+    p =>
+      p.owner?.kind === 'ReplicaSet' &&
+      !stripHash(p.owner.name, p.labels?.['pod-template-hash']) &&
+      !stripHash(p.owner.name, p.labels?.[ROLLOUT_HASH_LABEL])
+  );
+}
+
 /**
  * @param cronOwners Job "ns/name" -> CronJob name from the Jobs list (exact). Without it the
  *                   CronJob is inferred from the Job's name.
+ * @param rsOwners   ReplicaSet "ns/name" -> its controller, from a metadata-only list (only
+ *                   fetched when needsReplicaSetOwners() says the labels are not enough).
  */
-export function ownerOf(pod: PodRow, cronOwners?: Map<string, string>): WorkloadRef {
+export function ownerOf(
+  pod: PodRow,
+  cronOwners?: Map<string, string>,
+  rsOwners?: Map<string, WorkloadRef>
+): WorkloadRef {
   const o = pod.owner;
   if (!o) return { kind: 'Pod', name: pod.name };
   if (o.kind === 'ReplicaSet') {
-    const hash = pod.labels?.['pod-template-hash'];
-    if (hash && o.name.endsWith(`-${hash}`)) {
-      return { kind: 'Deployment', name: o.name.slice(0, -(hash.length + 1)) };
-    }
-    return o;
+    const deployment = stripHash(o.name, pod.labels?.['pod-template-hash']);
+    return deployment
+      ? { kind: 'Deployment', name: deployment }
+      : replicaSetOwner(pod, o, rsOwners);
   }
   if (o.kind === 'Job') {
     const exact = cronOwners?.get(`${pod.namespace}/${o.name}`);
@@ -214,10 +253,11 @@ export function aggregateWorkloads(
   pods: PodRow[],
   usage: Map<string, Usage> | null,
   alloc: { cpu: number; memory: number },
-  cronOwners?: Map<string, string>
+  cronOwners?: Map<string, string>,
+  rsOwners?: Map<string, WorkloadRef>
 ): WorkloadRow[] {
   return rollup(pods, usage, alloc, pod => {
-    const o = ownerOf(pod, cronOwners);
+    const o = ownerOf(pod, cronOwners, rsOwners);
     return {
       key: `${pod.namespace}/${o.kind}/${o.name}`,
       kind: o.kind,
@@ -240,10 +280,11 @@ export function aggregateNamespaces(
   }));
 }
 
-export function kindCounts(rows: WorkloadRow[]): Array<[string, number]> {
+/** Workloads per kind, most common first; ties by kind name so the order is stable. */
+export function kindCounts(rows: ReadonlyArray<{ kind: string }>): Array<[string, number]> {
   const counts = new Map<string, number>();
-  for (const r of rows) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  rows.forEach(r => counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1));
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
 export type EfficiencyBand = 'idle' | 'low' | 'healthy' | 'over' | 'unknown';

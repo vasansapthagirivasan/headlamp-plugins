@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.1
+
+- **Workloads: find any kind quickly.** Kind chips with counts above the table (several can be
+  combined), multi-select Namespace and Kind filters, and 50 rows per page (100 / 250
+  selectable) on the Nodes, Workloads and node Workloads / Pods tables. Headlamp's default of 15,
+  sorted by CPU request, left StatefulSets and standalone Pods pages away on large clusters.
+- **Multi-term search.** Each term is a chip: plain words match name, namespace, kind or label
+  (any word may match), `ns:` `kind:` `label:` narrow to one field, `-word` excludes. Rows say why
+  they matched. Generated labels (UIDs, template hashes) are no longer searched: `db` matched a
+  Job through its random `controller-uid`.
+- **Real owners.** Argo Rollouts are one row per Rollout (from `rollouts-pod-template-hash`), not
+  one per ReplicaSet revision; other ReplicaSets resolve to their controller through a
+  metadata-only ReplicaSet list, fetched only when labels cannot tell. Controllers that an operator
+  manages show "managed by …". Standalone Pods are tagged.
+- **Shareable views and export.** The Workloads filter lives in the URL; **Copy link** shares it
+  (with a fallback for plain-http Headlamp). **Export CSV** downloads the rows shown.
+- **Node page: kind chips** above the node's workloads.
+- **Reliability: Standalone Pods tab.** Pods no controller owns, with age, creator (`kubectl run`,
+  `kubectl debug`, …), requests held, emptyDir data and the risk; a summary tile on the page.
+  Static (mirror) Pods are excluded.
+- `package-lock.json`: the root package version is correct again, and six dependency entries that
+  the 0.5.0 version bump changed by mistake are restored (no dependency changed).
+- RBAC: optional `list` on `apps/replicasets` (metadata only) in `deploy/rbac.yaml`.
+
 ## 0.5.0
 
 - **Four resources, one colour each, on every page**: CPU purple, memory blue, ephemeral storage

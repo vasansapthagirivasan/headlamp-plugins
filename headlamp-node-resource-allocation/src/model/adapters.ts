@@ -130,6 +130,8 @@ export interface PodRow extends PodLike {
   nominatedNodeName?: string;
   disruption?: Disruption;
   deleting?: boolean;
+  /** Field manager that created the Pod (for example "kubectl-run"), when the API reports it. */
+  createdBy?: string;
 }
 
 /** Only the status fields the model reads; keeps memory down on 5k-pod clusters. */
@@ -162,6 +164,7 @@ export function toPod(raw: RawPod | undefined): PodRow {
     conditionReason: scheduled?.status === 'False' ? scheduled.reason : undefined,
     owner: ref ? { kind: ref.kind, name: ref.name } : undefined,
     labels: raw?.metadata?.labels,
+    createdBy: raw?.metadata?.managedFields?.[0]?.manager,
     qosClass: raw?.status?.qosClass,
     statusReason: raw?.status?.reason,
     statusMessage: raw?.status?.message,

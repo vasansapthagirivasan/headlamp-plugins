@@ -4,7 +4,7 @@ version: 0.5.0
 name: headlamp-node-resource-allocation
 displayName: Node Resource Allocation
 createdAt: "2026-12-27T17:06:15Z"
-description: 'Node capacity for Headlamp: CPU, memory, ephemeral storage and node disk with capacity, allocatable, requests, limits and real usage; what fills first on each node and the capacity it strands; Pod IP headroom and network-agent health; node groups for any distribution; a replica planner; OOMKilled, eviction and ephemeral-limit risk; and why Pending pods do not schedule. Read-only, no backend.'
+description: 'Node capacity for Headlamp: CPU, memory, ephemeral storage and node disk with capacity, allocatable, requests, limits and real usage; what fills first on each node and the capacity it strands; Pod IP headroom and network-agent health; node groups for any distribution; workloads under their real owner with multi-term search and shareable views; a replica planner; standalone Pods, OOMKilled, eviction and ephemeral-limit risk; and why Pending pods do not schedule. Read-only, no backend.'
 license: Apache-2.0
 category: monitoring-logging
 homeURL: https://github.com/vasansapthagirivasan/headlamp-plugins/tree/master/headlamp-node-resource-allocation
@@ -32,6 +32,8 @@ screenshots:
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/dashboard.jpg
   - title: Node detail
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/node-detail.jpg
+  - title: Workloads search
+    url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/workloads.jpg
   - title: Capacity planner
     url: https://raw.githubusercontent.com/vasansapthagirivasan/headlamp-plugins/master/headlamp-node-resource-allocation/docs/screenshots/capacity.jpg
   - title: Reliability

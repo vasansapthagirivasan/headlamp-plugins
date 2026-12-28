@@ -17,6 +17,7 @@ import {
 } from '../model/workloadInsights';
 import { KIND_ROUTE } from '../model/workloads';
 import { AllocationBar } from './AllocationBar';
+import { LONG_LIST_ROWS } from './layout';
 import { ResourceKind, STATUS_COLOR } from './palette';
 import { KindLabel } from './ui';
 
@@ -152,12 +153,40 @@ const replicasText = (w: WorkloadInsight): string => {
   return `${w.ready} / ${w.pods}`;
 };
 
+/** Under the name: why a search matched, who manages the controller, standalone Pods. */
+function NameNotes({ w, reason }: { w: WorkloadInsight; reason?: string }) {
+  const managedBy = w.object?.managedBy;
+  if (!reason && !managedBy && w.kind !== 'Pod') return null;
+  return (
+    <Box display="flex" gap={0.75} flexWrap="wrap" alignItems="center" mt={0.25}>
+      {w.kind === 'Pod' && (
+        <Tooltip title="No controller owns this Pod: if its node is drained or fails, it is deleted and not recreated anywhere.">
+          <Chip size="small" variant="outlined" color="warning" label="standalone" />
+        </Tooltip>
+      )}
+      {managedBy && (
+        <Typography variant="caption" color="text.secondary">
+          managed by {managedBy.kind} {managedBy.name}
+        </Typography>
+      )}
+      {reason && (
+        <Typography variant="caption" color="text.secondary">
+          matched <b>{reason}</b>
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 export function WorkloadInsightTable({
   rows,
+  reasons,
   onOpen,
   emptyMessage,
 }: {
   rows: WorkloadInsight[];
+  /** Workload key -> why the search matched it. */
+  reasons?: Map<string, string>;
   onOpen: (w: WorkloadInsight) => void;
   emptyMessage?: string;
 }) {
@@ -172,24 +201,27 @@ export function WorkloadInsightTable({
           const w = row.original;
           const route = KIND_ROUTE[w.kind];
           return (
-            <Box display="flex" alignItems="center" gap={0.5} minWidth={160}>
-              <MuiLink
-                component="button"
-                onClick={() => onOpen(w)}
-                sx={{ fontWeight: 'bold', textAlign: 'left' }}
-                underline="hover"
-              >
-                {w.name}
-              </MuiLink>
-              {route && (
-                <Tooltip title={`Open the ${w.kind} in Headlamp`}>
-                  <Box component="span" display="inline-flex" color="text.secondary">
-                    <Link routeName={route} params={{ namespace: w.namespace, name: w.name }}>
-                      <Icon icon="mdi:open-in-new" width={14} />
-                    </Link>
-                  </Box>
-                </Tooltip>
-              )}
+            <Box minWidth={160}>
+              <Box display="flex" alignItems="center" gap={0.5}>
+                <MuiLink
+                  component="button"
+                  onClick={() => onOpen(w)}
+                  sx={{ fontWeight: 'bold', textAlign: 'left' }}
+                  underline="hover"
+                >
+                  {w.name}
+                </MuiLink>
+                {route && (
+                  <Tooltip title={`Open the ${w.kind} in Headlamp`}>
+                    <Box component="span" display="inline-flex" color="text.secondary">
+                      <Link routeName={route} params={{ namespace: w.namespace, name: w.name }}>
+                        <Icon icon="mdi:open-in-new" width={14} />
+                      </Link>
+                    </Box>
+                  </Tooltip>
+                )}
+              </Box>
+              <NameNotes w={w} reason={reasons?.get(w.key)} />
             </Box>
           );
         },
@@ -305,13 +337,14 @@ export function WorkloadInsightTable({
         ),
       },
     ],
-    [onOpen]
+    [onOpen, reasons]
   );
   return (
     <Table
       data={rows}
       columns={columns as never}
       initialState={{ sorting: [{ id: 'cpuRequest', desc: true }] }}
+      rowsPerPage={LONG_LIST_ROWS}
       emptyMessage={emptyMessage ?? 'Nothing to show'}
     />
   );

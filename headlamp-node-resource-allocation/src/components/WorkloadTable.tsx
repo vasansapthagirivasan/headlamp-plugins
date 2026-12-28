@@ -5,6 +5,7 @@ import { formatCpu, formatMemory, formatPercent } from '../model/quantity';
 import { KIND_ROUTE, WorkloadRow } from '../model/workloads';
 import { HEADLAMP_ROUTES } from '../resources';
 import { CapacityBar } from './CapacityBar';
+import { LONG_LIST_ROWS } from './layout';
 import { EfficiencyBadge, KindLabel } from './ui';
 
 const { Table, Link } = CommonComponents;
@@ -198,6 +199,7 @@ export function WorkloadTable({
       data={rows}
       columns={columns as never}
       initialState={{ sorting: [{ id: 'cpuRequest', desc: true }] }}
+      rowsPerPage={LONG_LIST_ROWS}
       enableGlobalFilter
       emptyMessage={emptyMessage ?? 'Nothing to show'}
     />
